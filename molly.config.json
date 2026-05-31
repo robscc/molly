@@ -1,0 +1,18 @@
+{
+  "dataDir": "./data",
+  "pipeline": {
+    "hooks": {}
+  },
+  "memory": {
+    "summarizationModel": "aliyun/qwen3.6-plus",
+    "poolFlushThreshold": 50
+  },
+  "langfuse": {
+    "enabled": true
+  },
+  "skills": "all",
+  "tools": "claude_code",
+  "github": {
+    "token": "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"
+  }
+}

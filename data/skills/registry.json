@@ -1,0 +1,15 @@
+{
+  "skills": {
+    "deep-research": {
+      "name": "deep-research",
+      "version": "1.0.0",
+      "provider": "local",
+      "source": "builtin:deep-research",
+      "path": ".molly/skills/deep-research",
+      "enabled": true,
+      "installedAt": "2026-05-31T16:55:27.823Z",
+      "updatedAt": "2026-05-31T16:55:27.823Z",
+      "checksum": "7218fc531de681a419ae5107702ccab72cdddb3cf88e06798d628fe1728f3e25"
+    }
+  }
+}

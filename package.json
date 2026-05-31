@@ -1,0 +1,49 @@
+{
+  "name": "molly",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "init": "tsx src/cli/init.ts",
+    "dev:server": "tsx src/server/index.ts",
+    "stop:server": "tsx src/server/index.ts --stop",
+    "dev:cli": "tsx src/client/index.tsx",
+    "dev:bot": "tsx src/bot.ts",
+    "summarize": "tsx src/memory/summarize.ts",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "build": "tsup src/server/index.ts src/client/index.tsx src/bot.ts src/cli/init.ts --format esm --dts",
+    "start:server": "node dist/server/index.js",
+    "stop:server:prod": "node dist/server/index.js --stop",
+    "start:cli": "node dist/client/index.js",
+    "start:bot": "node dist/bot.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.153",
+    "@anthropic-ai/sdk": "^0.100.0",
+    "@hono/node-server": "^2.0.4",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@types/react": "^19.2.15",
+    "@types/ws": "^8.18.1",
+    "cli-highlight": "^2.1.11",
+    "dingtalk-stream": "^2.1.6-beta.1",
+    "dotenv": "^16.4.0",
+    "hono": "^4.12.23",
+    "ink": "^7.0.4",
+    "ink-select": "^1.2.0",
+    "ink-spinner": "^5.0.0",
+    "ink-text-input": "^6.0.0",
+    "langfuse": "^3.38.20",
+    "marked": "^18.0.4",
+    "marked-terminal": "^7.3.0",
+    "react": "^19.2.6",
+    "ws": "^8.21.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsup": "^8.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.0.0"
+  }
+}

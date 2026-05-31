@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment
+.env
+.molly/settings.json
+
+# IDE
+*.tsbuildinfo
+.vscode/
+
+# Playwright logs
+.playwright-mcp/
+
+# Runtime data
+data/memory/pool/
+data/sessions/
+
+# Binaries
+molly@*
+
+# OS
+.DS_Store

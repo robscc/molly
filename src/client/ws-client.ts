@@ -1,0 +1,197 @@
+import { WebSocket } from "ws";
+import type { ClientMessage, ServerMessage } from "../shared/protocol.js";
+
+type MessageHandler = (message: ServerMessage) => void;
+type StatusHandler = (status: ConnectionStatus) => void;
+
+export type ConnectionStatus =
+  | { type: "disconnected" }
+  | { type: "connecting" }
+  | { type: "connected" }
+  | { type: "reconnecting"; attempt: number; maxAttempts: number }
+  | { type: "failed"; reason: string };
+
+export class WebSocketClient {
+  private ws: WebSocket | null = null;
+  private handlers = new Set<MessageHandler>();
+  private statusHandlers = new Set<StatusHandler>();
+  private messageBuffer: ServerMessage[] = [];
+  private reconnectAttempts = 0;
+  private maxReconnectAttempts = 5;
+  private reconnectDelay = 1000;
+  private status: ConnectionStatus = { type: "disconnected" };
+
+  constructor(
+    private url: string,
+    private clientId: string
+  ) {}
+
+  getStatus(): ConnectionStatus {
+    return this.status;
+  }
+
+  private setStatus(status: ConnectionStatus) {
+    this.status = status;
+    this.statusHandlers.forEach((handler) => {
+      try {
+        handler(status);
+      } catch (err) {
+        console.error("Status handler error:", err);
+      }
+    });
+  }
+
+  async connect(): Promise<void> {
+    this.setStatus({ type: "connecting" });
+    return new Promise((resolve, reject) => {
+      this.ws = new WebSocket(this.url);
+
+      this.ws.on("open", () => {
+        console.log("Connected to Molly Server");
+        this.reconnectAttempts = 0;
+        this.setStatus({ type: "connected" });
+        resolve();
+      });
+
+      this.ws.on("message", (data) => {
+        try {
+          const message: ServerMessage = JSON.parse(data.toString());
+          if (this.handlers.size === 0) {
+            // Buffer messages until a handler is registered
+            this.messageBuffer.push(message);
+          } else {
+            this.notifyHandlers(message);
+          }
+        } catch (err) {
+          console.error("Failed to parse message:", err);
+        }
+      });
+
+      this.ws.on("close", () => {
+        console.log("Disconnected from Molly Server");
+        this.attemptReconnect();
+      });
+
+      this.ws.on("error", (err) => {
+        console.error("WebSocket error:", err);
+        if (this.reconnectAttempts === 0) {
+          this.setStatus({ type: "failed", reason: err.message });
+          reject(err);
+        }
+      });
+    });
+  }
+
+  private attemptReconnect() {
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      this.setStatus({ type: "failed", reason: "Max reconnect attempts reached" });
+      return;
+    }
+
+    this.reconnectAttempts++;
+    this.setStatus({
+      type: "reconnecting",
+      attempt: this.reconnectAttempts,
+      maxAttempts: this.maxReconnectAttempts,
+    });
+
+    setTimeout(() => {
+      this.connect().catch(() => {
+        // Reconnect failed, will try again
+      });
+    }, this.reconnectDelay * this.reconnectAttempts);
+  }
+
+  send(message: ClientMessage) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(message));
+    } else {
+      console.warn("WebSocket not connected, message not sent");
+    }
+  }
+
+  join(sessionId: string) {
+    this.send({
+      type: "join",
+      sessionId,
+      clientId: this.clientId,
+    });
+  }
+
+  leave(sessionId: string) {
+    this.send({
+      type: "leave",
+      sessionId,
+      clientId: this.clientId,
+    });
+  }
+
+  sendMessage(sessionId: string, content: string, model?: string) {
+    this.send({
+      type: "message",
+      sessionId,
+      clientId: this.clientId,
+      content,
+      model,
+    });
+  }
+
+  interrupt(sessionId: string) {
+    this.send({
+      type: "interrupt",
+      sessionId,
+      clientId: this.clientId,
+    });
+  }
+
+  setModel(model: string) {
+    this.send({
+      type: "set_model",
+      model,
+    });
+  }
+
+  onMessage(handler: MessageHandler) {
+    const isFirstHandler = this.handlers.size === 0;
+    this.handlers.add(handler);
+
+    // Replay buffered messages to the first handler
+    if (isFirstHandler && this.messageBuffer.length > 0) {
+      const buffered = this.messageBuffer;
+      this.messageBuffer = [];
+      for (const message of buffered) {
+        this.notifyHandlers(message);
+      }
+    }
+  }
+
+  offMessage(handler: MessageHandler) {
+    this.handlers.delete(handler);
+  }
+
+  onStatus(handler: StatusHandler) {
+    this.statusHandlers.add(handler);
+    // Immediately call with current status
+    handler(this.status);
+  }
+
+  offStatus(handler: StatusHandler) {
+    this.statusHandlers.delete(handler);
+  }
+
+  private notifyHandlers(message: ServerMessage) {
+    for (const handler of this.handlers) {
+      try {
+        handler(message);
+      } catch (err) {
+        console.error("Handler error:", err);
+      }
+    }
+  }
+
+  close() {
+    this.ws?.close();
+    this.ws = null;
+    this.setStatus({ type: "disconnected" });
+  }
+}

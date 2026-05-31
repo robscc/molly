@@ -1,0 +1,2 @@
+alibabacloud-bssopenapi20171214>=5.0.0
+alibabacloud-tea-openapi>=0.3.0

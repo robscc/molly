@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <!-- Background -->
+  <rect width="200" height="200" fill="#1a202c" rx="20"/>
+
+  <!-- Cat outline -->
+  <g fill="none" stroke="#68d391" stroke-width="3">
+    <!-- Head -->
+    <ellipse cx="100" cy="110" rx="45" ry="40"/>
+
+    <!-- Ears -->
+    <path d="M 65 75 L 55 50 L 80 65"/>
+    <path d="M 135 75 L 145 50 L 120 65"/>
+
+    <!-- Eyes -->
+    <circle cx="82" cy="100" r="8"/>
+    <circle cx="118" cy="100" r="8"/>
+
+    <!-- Pupils -->
+    <circle cx="82" cy="100" r="3" fill="#68d391"/>
+    <circle cx="118" cy="100" r="3" fill="#68d391"/>
+
+    <!-- Nose -->
+    <path d="M 100 115 L 95 120 L 105 120 Z"/>
+
+    <!-- Whiskers -->
+    <line x1="70" y1="118" x2="50" y2="115"/>
+    <line x1="70" y1="122" x2="50" y2="125"/>
+    <line x1="130" y1="118" x2="150" y2="115"/>
+    <line x1="130" y1="122" x2="150" y2="125"/>
+  </g>
+
+  <!-- AI/Code elements -->
+  <g fill="#68d391" opacity="0.3">
+    <text x="30" y="40" font-family="monospace" font-size="12">&lt;/&gt;</text>
+    <text x="150" y="40" font-family="monospace" font-size="12">{ }</text>
+    <text x="30" y="180" font-family="monospace" font-size="12">AI</text>
+    <text x="150" y="180" font-family="monospace" font-size="12">ML</text>
+  </g>
+</svg>

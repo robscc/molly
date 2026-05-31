@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" width="800" height="200">
+  <defs>
+    <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#667eea;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#764ba2;stop-opacity:1" />
+    </linearGradient>
+    <linearGradient id="textGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#667eea;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#764ba2;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Logo circle -->
+  <circle cx="100" cy="100" r="80" fill="url(#grad1)"/>
+
+  <!-- Cat face -->
+  <ellipse cx="100" cy="110" rx="40" ry="35" fill="#2d3748"/>
+
+  <!-- Ears -->
+  <path d="M 68 78 L 58 55 L 80 68 Z" fill="#2d3748"/>
+  <path d="M 132 78 L 142 55 L 120 68 Z" fill="#2d3748"/>
+
+  <!-- Inner ears -->
+  <path d="M 70 76 L 62 60 L 77 70 Z" fill="#4a5568"/>
+  <path d="M 130 76 L 138 60 L 123 70 Z" fill="#4a5568"/>
+
+  <!-- Eyes -->
+  <ellipse cx="85" cy="100" rx="7" ry="9" fill="#68d391"/>
+  <ellipse cx="115" cy="100" rx="7" ry="9" fill="#68d391"/>
+
+  <!-- Eye shine -->
+  <circle cx="87" cy="97" r="2.5" fill="#fff"/>
+  <circle cx="117" cy="97" r="2.5" fill="#fff"/>
+
+  <!-- Nose -->
+  <path d="M 100 113 L 96 117 L 104 117 Z" fill="#fc8181"/>
+
+  <!-- Whiskers -->
+  <line x1="75" y1="115" x2="58" y2="113" stroke="#4a5568" stroke-width="1.5"/>
+  <line x1="75" y1="118" x2="58" y2="121" stroke="#4a5568" stroke-width="1.5"/>
+  <line x1="125" y1="115" x2="142" y2="113" stroke="#4a5568" stroke-width="1.5"/>
+  <line x1="125" y1="118" x2="142" y2="121" stroke="#4a5568" stroke-width="1.5"/>
+
+  <!-- Text: Molly -->
+  <text x="220" y="120" font-family="Arial, sans-serif" font-size="72" font-weight="bold" fill="url(#textGrad)">
+    Molly
+  </text>
+
+  <!-- Subtitle -->
+  <text x="220" y="155" font-family="Arial, sans-serif" font-size="20" fill="#718096">
+    AI Agent System
+  </text>
+</svg>

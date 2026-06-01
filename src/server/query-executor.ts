@@ -7,6 +7,9 @@ import { summarizePool } from "../memory/summarize.js";
 import { skillRegistry } from "../skills/registry.js";
 import { seedBuiltins } from "../skills/builtins.js";
 import { SKILL_COMMANDS } from "../shared/commands.js";
+import { recordSessionUsage } from "../context/analyzer.js";
+import { recordUsage } from "./usage-history.js";
+import { detectInjection, wrapUserInput } from "../security/prompt-injection.js";
 import type { QueryExecutionContext } from "./types.js";
 import type { ServerMessage } from "../shared/protocol.js";
 
@@ -33,6 +36,15 @@ class QueryExecutor {
 
       // Check if this is a skill command and verify the skill is installed
       let effectivePrompt = prompt;
+      let wrappedPrompt = prompt;
+
+      // Detect injection patterns in user input (log only, don't block)
+      const injectionCheck = detectInjection(prompt);
+      if (injectionCheck.hasDetection) {
+        const severities = injectionCheck.matches.map((m) => m.severity).join(", ");
+        console.warn(`[prompt-injection] Detected patterns (${severities}) in user input from session ${sessionId}`);
+      }
+
       if (prompt.startsWith("/")) {
         const cmd = prompt.split(/\s+/)[0];
         const skillCmd = SKILL_COMMANDS.find((c) => c.cmd === cmd);
@@ -97,8 +109,13 @@ Search in both English and Chinese for comprehensive coverage.`;
         prompt: effectivePrompt,
       });
 
+      // Wrap the user's prompt in XML isolation tags for the LLM.
+      // The system prompt (built by pipeline) contains instruction_hierarchy
+      // that tells the LLM to treat <user_input> as data, not instructions.
+      const wrappedUserPrompt = wrapUserInput(effectivePrompt);
+
       // Execute query
-      const raw = query({ prompt: effectivePrompt, options });
+      const raw = query({ prompt: wrappedUserPrompt, options });
       const conversation = withLangfuse(raw, {
         sessionId: resolvedSessionId,
         conversationId,
@@ -161,12 +178,31 @@ Search in both English and Chinese for comprehensive coverage.`;
             }
           } else if (message.subtype === "success") {
             // Update tokens
+            const inputTokens = message.usage?.input_tokens ?? 0;
+            const outputTokens = message.usage?.output_tokens ?? 0;
+            const cost = message.total_cost_usd ?? 0;
+
+            // Record actual usage for context analyzer
+            recordSessionUsage(resolvedSessionId, {
+              inputTokens,
+              outputTokens,
+              cost,
+            });
+
+            // Record usage for dashboard history
+            recordUsage(resolvedSessionId, {
+              inputTokens,
+              outputTokens,
+              cost,
+              model: model || config.model,
+            });
+
             onMessage({
               type: "usage",
               sessionId,
-              inputTokens: message.usage?.input_tokens ?? 0,
-              outputTokens: message.usage?.output_tokens ?? 0,
-              cost: message.total_cost_usd ?? 0,
+              inputTokens,
+              outputTokens,
+              cost,
             });
 
             // Send final result if we have it

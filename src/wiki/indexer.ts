@@ -6,7 +6,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, relative, extname } from "node:path";
 import { createHash } from "node:crypto";
-import type { WikiEntry, WikiIndexData, PermissionConfig, PermissionLevel } from "./types.js";
+import type { WikiEntry, WikiIndexData, PermissionConfig, PermissionLevel, BacklinkMap, BacklinkEntry } from "./types.js";
+import { buildBacklinkMap } from "./backlinks.js";
 
 /** Directories to skip when scanning */
 const SKIP_DIRS = new Set([
@@ -321,6 +322,7 @@ async function scanDir(dir: string): Promise<string[]> {
  */
 export class WikiIndexer {
   private entries: WikiEntry[] = [];
+  private backlinks: BacklinkMap = new Map();
   private lastFullScan = 0;
 
   /** Get all indexed entries */
@@ -352,6 +354,7 @@ export class WikiIndexer {
     }
 
     this.entries = results;
+    this.backlinks = buildBacklinkMap(results);
     this.lastFullScan = Date.now();
     return results;
   }
@@ -409,6 +412,7 @@ export class WikiIndexer {
     finalEntries.push(...updated, ...added);
 
     this.entries = finalEntries;
+    this.backlinks = buildBacklinkMap(finalEntries);
     this.lastFullScan = Date.now();
 
     return { added, updated, removed };
@@ -440,5 +444,30 @@ export class WikiIndexer {
   findByTitle(title: string): WikiEntry | undefined {
     const lower = title.toLowerCase();
     return this.entries.find((e) => e.title.toLowerCase() === lower);
+  }
+
+  /**
+   * Get backlinks for a given page title.
+   */
+  getBacklinks(title: string): BacklinkEntry[] {
+    return this.backlinks.get(title.toLowerCase()) || [];
+  }
+
+  /**
+   * Get the entire backlink map.
+   */
+  getBacklinkMap(): BacklinkMap {
+    return this.backlinks;
+  }
+
+  /**
+   * Get orphan pages (no incoming links).
+   */
+  getOrphanPages(): WikiEntry[] {
+    return this.entries.filter((entry) => {
+      const key = entry.title.toLowerCase();
+      const bl = this.backlinks.get(key);
+      return !bl || bl.length === 0;
+    });
   }
 }

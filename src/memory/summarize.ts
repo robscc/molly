@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { readPool, clearPool } from "./pool.js";
 import { readPublicMemory, writePublicMemory } from "./public.js";
 import { loadConfig } from "../config.js";
+import { sanitizeMemoryOutput } from "../security/prompt-injection.js";
 
 async function loadMemoryConfig(): Promise<{ summarizationModel?: string }> {
   const configPath = resolve("molly.config.json");
@@ -80,7 +81,15 @@ export async function summarizePool(options?: {
   const textBlock = response.content.find((b) => b.type === "text");
   const summary = textBlock && "text" in textBlock ? textBlock.text : "";
 
-  await writePublicMemory(dataDir, summary);
+  // Sanitize LLM-generated memory output before persisting to public.md.
+  // This prevents a multi-hop injection: attacker writes malicious content →
+  // gets saved to pool → summarized into public.md → injected into all sessions.
+  const { clean, content: sanitizedSummary } = sanitizeMemoryOutput(summary);
+  if (!clean) {
+    console.warn("[prompt-injection] Summarized memory contained injection patterns — sanitized before writing to public.md");
+  }
+
+  await writePublicMemory(dataDir, sanitizedSummary);
   await clearPool(dataDir);
 
   console.log(`Memory updated (${poolEntries.length} entries summarized).`);

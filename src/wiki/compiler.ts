@@ -11,6 +11,9 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join, dirname, basename, extname, relative } from "node:path";
 import { createHash } from "node:crypto";
 import type { CompileResult } from "./types.js";
+import { WikiIndexer } from "./indexer.js";
+import { AssociationEngine } from "./association.js";
+import { resolveSessionIdentity } from "./permission.js";
 
 /**
  * Generate a wiki page template for a concept.
@@ -156,12 +159,14 @@ export class WikiCompiler {
    * Compile a raw document into wiki pages.
    *
    * Reads the raw file, extracts concepts, generates individual
-   * concept pages, and updates cross-links.
+   * concept pages, updates cross-links, and discovers associations
+   * with existing wiki pages.
    */
   async compile(rawPath: string): Promise<CompileResult> {
     const created: string[] = [];
     const updated: string[] = [];
     const newLinks: Array<{ from: string; to: string }> = [];
+    const discoveredAssociations: CompileResult["discoveredAssociations"] = [];
 
     // Read raw file
     if (!existsSync(rawPath)) {
@@ -255,7 +260,85 @@ ${links}
       created.push(relative(this.vaultPath, summaryPath));
     }
 
-    return { created, updated, newLinks };
+    // ─── Auto-discover associations with existing wiki ───
+    // Only finds associations between new pages and UNRELATED existing pages.
+    // Skips source-derived pairs (same raw document, parent-child, near-duplicates).
+    try {
+      const indexer = new WikiIndexer();
+      await indexer.scan(this.vaultPath);
+      const assocEngine = new AssociationEngine(indexer);
+      const identity = resolveSessionIdentity("cli");
+      assocEngine.buildGraph(identity);
+
+      // Collect source names for the newly created pages (to filter out siblings)
+      const newPageSources = new Set<string>();
+      for (const relPath of created) {
+        const entry = indexer.getEntries().find((e) => e.relativePath === relPath);
+        if (entry?.sources) {
+          for (const s of entry.sources) newPageSources.add(s.toLowerCase());
+        }
+      }
+
+      // Check each newly created page against existing wiki
+      for (const relPath of created) {
+        const entry = indexer.getEntries().find(
+          (e) => e.relativePath === relPath,
+        );
+        if (!entry) continue;
+
+        const related = assocEngine.findRelated(entry.title, identity, { topK: 5 });
+        for (const rel of related.related) {
+          // Defensive filter: skip if related page shares same source
+          // (association engine already filters this, but double-check here)
+          const relEntry = indexer.findByTitle(rel.title);
+          if (relEntry?.sources) {
+            const sharesSource = relEntry.sources.some(
+              (s) => newPageSources.has(s.toLowerCase()),
+            );
+            if (sharesSource) continue;
+          }
+
+          const autoApplied = rel.score >= 0.7;
+
+          discoveredAssociations.push({
+            page: relPath,
+            relatedTo: rel.title,
+            score: rel.score,
+            type: rel.type,
+            autoApplied,
+          });
+
+          // Auto-apply strong associations: insert [[wikilink]] into new page
+          if (autoApplied) {
+            const fullPath = join(this.vaultPath, relPath);
+            if (existsSync(fullPath)) {
+              const pageContent = await readFile(fullPath, "utf-8");
+              if (!pageContent.includes(`[[${rel.title}]]`)) {
+                // Add to Related section or append
+                const relatedSection = pageContent.indexOf("## Related");
+                if (relatedSection !== -1) {
+                  const insertPoint = pageContent.indexOf("\n", relatedSection) + 1;
+                  const updatedContent =
+                    pageContent.slice(0, insertPoint) +
+                    `[[${rel.title}]], ` +
+                    pageContent.slice(insertPoint);
+                  await writeFile(fullPath, updatedContent, "utf-8");
+                } else {
+                  const updatedContent =
+                    pageContent + `\n## Related\n\n[[${rel.title}]]\n`;
+                  await writeFile(fullPath, updatedContent, "utf-8");
+                }
+                newLinks.push({ from: relPath, to: rel.path });
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Association discovery is non-critical — don't fail compilation
+    }
+
+    return { created, updated, newLinks, discoveredAssociations };
   }
 
   /**

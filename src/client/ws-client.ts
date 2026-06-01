@@ -23,7 +23,8 @@ export class WebSocketClient {
 
   constructor(
     private url: string,
-    private clientId: string
+    private clientId: string,
+    private token?: string,
   ) {}
 
   getStatus(): ConnectionStatus {
@@ -43,8 +44,16 @@ export class WebSocketClient {
 
   async connect(): Promise<void> {
     this.setStatus({ type: "connecting" });
+
+    // Append token as query parameter for WebSocket authentication
+    let wsUrl = this.url;
+    if (this.token) {
+      const separator = wsUrl.includes("?") ? "&" : "?";
+      wsUrl = `${wsUrl}${separator}token=${encodeURIComponent(this.token)}`;
+    }
+
     return new Promise((resolve, reject) => {
-      this.ws = new WebSocket(this.url);
+      this.ws = new WebSocket(wsUrl);
 
       this.ws.on("open", () => {
         console.log("Connected to Molly Server");
@@ -67,7 +76,15 @@ export class WebSocketClient {
         }
       });
 
-      this.ws.on("close", () => {
+      this.ws.on("close", (code, reason) => {
+        // Don't reconnect on auth failures (4001) or server kicks (4003)
+        if (code === 4001 || code === 4003) {
+          const reasonStr = reason?.toString() || "Connection rejected";
+          console.error(`Connection closed by server (${code}): ${reasonStr}`);
+          this.setStatus({ type: "failed", reason: `Server rejected connection: ${reasonStr}` });
+          return;
+        }
+
         console.log("Disconnected from Molly Server");
         this.attemptReconnect();
       });

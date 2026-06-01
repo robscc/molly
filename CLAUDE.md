@@ -2,6 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+> **Detailed docs:** Feature-specific documentation is in `docs/`:
+> - [`docs/cli.md`](docs/cli.md) — CLI architecture, keyboard shortcuts, slash commands, image paste
+> - [`docs/wiki.md`](docs/wiki.md) — WikiLLM integration, permissions, retrieval, API
+> - [`docs/skills.md`](docs/skills.md) — Skill providers, installation, manifest, registry
+> - [`docs/dashboard.md`](docs/dashboard.md) — Admin dashboard panel, usage tracking, metrics
+> - [`docs/api-reference.md`](docs/api-reference.md) — REST API reference (auto-generated)
+> - [`docs/slash-commands.md`](docs/slash-commands.md) — Slash command reference (auto-generated)
+
 ## Commands
 
 ```bash
@@ -58,19 +66,9 @@ This interactive command will:
       "authHeader": "Authorization"
     }
   },
-  "dingtalk": {
-    "appKey": "your-app-key",
-    "appSecret": "your-app-secret"
-  },
-  "langfuse": {
-    "enabled": false,
-    "publicKey": "",
-    "secretKey": "",
-    "baseUrl": ""
-  },
-  "webSearch": {
-    "apiToken": ""
-  },
+  "dingtalk": { "appKey": "your-app-key", "appSecret": "your-app-secret" },
+  "langfuse": { "enabled": false, "publicKey": "", "secretKey": "", "baseUrl": "" },
+  "webSearch": { "apiToken": "" },
   "obsidian": {
     "vaultPath": "",
     "researchDir": "Molly/Research",
@@ -78,10 +76,7 @@ This interactive command will:
     "rawDir": "Molly/Raw",
     "memoryDir": "Molly/Memory",
     "syncMemory": false,
-    "permissions": {
-      "defaultLevel": "internal",
-      "sessionRoles": {}
-    }
+    "permissions": { "defaultLevel": "internal", "sessionRoles": {} }
   }
 }
 ```
@@ -108,48 +103,14 @@ This interactive command will:
 
 Sessions are identified by user-friendly **aliases** (e.g., "meeting-notes", "debug-session") which map to internal UUIDs.
 
-**Listing sessions:**
-```bash
-npm run dev:cli -- --list
-```
-Output:
-```
-Session alias         Messages  Last active
-─────────────────────────────────────────────
-cli-local             5         2h ago
-meeting-notes         12        1d ago
-debug-session         3         3d ago
-```
-
-**Creating a new session:**
-```bash
-npm run dev:cli -- --session my-new-session
-```
-If the alias doesn't exist, a new session is created.
-
-**Joining an existing session:**
-```bash
-npm run dev:cli -- --session meeting-notes
-```
-If the session exists, you'll see a conflict dialog with options:
-- **Rejoin existing session** - Continue the conversation
-- **Create new (meeting-notes-2)** - Create a new session with auto-generated alias
-- **Cancel** - Exit without joining
-
-**Starting without --session flag:**
-```bash
-npm run dev:cli
-```
-Shows a session selector UI where you can:
-- Select an existing session to rejoin
-- Choose "[New session]" to create a new one
+**Listing sessions:** `npm run dev:cli -- --list`
+**Creating/joining:** `npm run dev:cli -- --session <alias>`
 
 ### Stopping the Server
 
-- **npm script**: `npm run stop:server` (sends shutdown request to running server)
-- **From CLI**: Use `/stop-server` command (stops server + exits client)
+- **npm script**: `npm run stop:server`
+- **From CLI**: `/stop-server` command
 - **From API**: `curl -X POST http://localhost:7890/api/shutdown`
-- **Manually**: Kill the server process or `Ctrl+C` if running in foreground
 - **Note**: `/exit` only exits the client, server keeps running
 
 ## Architecture: Server-Client Model
@@ -173,18 +134,17 @@ Molly uses a **Server-Client architecture** where the server handles all core lo
 └─────────────────────────────────────────────────────────────────┘
         ▲               ▲               ▲
         │ HTTP/WS       │ HTTP/WS       │ HTTP/WS
-        │               │               │
    ┌────┴────┐    ┌────┴────┐    ┌────┴────┐
    │ Client 1 │    │ Client 2 │    │ Client 3 │
    │ (Active) │    │(Spectator)│   │ (Active) │
    └─────────┘    └─────────┘    └─────────┘
 ```
 
-### Key Benefits
-- **Fast client startup**: Clients connect to already-running server
-- **Multi-client support**: Multiple CLI clients can share sessions
-- **Spectator mode**: Clients can watch conversations without participating
-- **Session locking**: Only one client can send messages at a time
+**Key Benefits:**
+- Fast client startup (clients connect to already-running server)
+- Multi-client support (multiple CLI clients can share sessions)
+- Spectator mode (clients can watch conversations without participating)
+- Session locking (only one client can send messages at a time)
 
 ## Architecture: The Context Assembly Pipeline
 
@@ -207,12 +167,7 @@ Incoming Message
     ↓
 query({ prompt, options }) → AsyncGenerator<SDKMessage>
     ↓
-┌─────────────────────────────────────────────────────────────┐
-│  Langfuse Observer (wraps stream)                          │
-│  - Trace per query, Generation per assistant message       │
-└─────────────────────────────────────────────────────────────┘
-    ↓
-Collect result → Reply via DingTalk webhook / WebSocket broadcast
+Langfuse Observer → Collect result → WebSocket broadcast / DingTalk webhook
 ```
 
 ### Pipeline Hook System
@@ -235,127 +190,113 @@ type ContextHook = (state: ContextState) => Promise<ContextState>;
 ```
 
 **Extension pattern**: Override any step via `molly.config.json`:
-
 ```json
-{
-  "pipeline": {
-    "hooks": {
-      "resolveAgent": "./custom/my-resolver.ts"
-    }
-  }
-}
+{ "pipeline": { "hooks": { "resolveAgent": "./custom/my-resolver.ts" } } }
 ```
-
-The custom file must export a default `ContextHook` function.
 
 ## Server Components
 
+### Authentication (`src/server/auth/`)
+
+Token-based auth inspired by Google ADC. Token format: `sk-ml-<40 hex chars>`. Stored in `.molly/credentials.json`.
+
+**Scopes:** `full` (all ops, CLI default), `bot` (read + limited write), `readonly` (read-only).
+
+**CLI commands:** `npm run auth show|list|create|revoke`, `npm run login -- <url>`
+
+See source files for full details on token lifecycle, WebSocket auth, and ADC discovery pattern.
+
 ### Session Manager (`src/server/session-manager.ts`)
 
-Manages conversation sessions with lock-based concurrency control:
-- Each session has a unique ID mapped from `conversationId`
-- Only one client can hold the lock at a time (Active mode)
-- Other clients in the session are Spectators (read-only)
-- Lock is released when conversation ends
+Lock-based concurrency control: only one client can hold the lock (Active mode), others are Spectators.
 
 ### Query Executor (`src/server/query-executor.ts`)
 
-Executes SDK queries with streaming support:
-- Runs the context assembly pipeline
-- Calls `query()` with built options
-- Wraps stream with Langfuse observer
-- Broadcasts streaming events to all session clients via WebSocket
-- Handles interrupts via AbortController
+Executes SDK queries with streaming: runs pipeline → `query()` → Langfuse wrapper → broadcasts via WebSocket. Also records usage to `src/server/usage-history.ts` for dashboard tracking.
 
 ### WebSocket Handler (`src/server/ws-handler.ts`)
 
-Manages WebSocket connections and message routing:
-- Client → Server: join, leave, message, interrupt, set_model, permission_response
-- Server → Client: stream_delta, stream_end, system, tool_start, tool_end, lock_acquired, lock_released, permission_request, usage, error, welcome
+Message routing: Client→Server (join, leave, message, interrupt, set_model, permission_response) and Server→Client (stream_delta, stream_end, system, tool_start/end, usage, etc.)
+
+### HTTP Routes (`src/server/routes/`)
+
+REST API routes are split into focused modules, composed by `routes/index.ts`:
+
+| File | Routes |
+|------|--------|
+| `routes/index.ts` | Composes all route groups via `routes(app, state)` |
+| `routes/system.ts` | `/health`, `/api/config`, `/api/config/model`, `/api/shutdown`, `/api/context` |
+| `routes/sessions.ts` | `/api/sessions` CRUD (list, get, delete, by-alias, create) |
+| `routes/memory.ts` | `/api/memory`, `/api/memory/summarize` |
+| `routes/skills.ts` | `/api/skills` CRUD (list, search, install, remove, enable, disable) |
+| `routes/wiki.ts` | All `/api/wiki/*` endpoints (search, list, stats, index, ingest, build, graph, backlinks, orphans, suggestions, history, diff) |
+| `routes/dashboard.ts` | `/api/dashboard` — aggregated metrics (usage, context, wiki stats) |
+| `routes/auth.ts` | Token management + login endpoints |
+
+**Adding a new route group:** Create `routes/my-group.ts` exporting `registerMyGroupRoutes(app)`, then call it from `routes/index.ts`.
 
 ## Client Components
 
 ### Auto-Start (`src/client/auto-start.ts`)
 
-Automatically starts the server if not running:
-1. Checks server health via `/health` endpoint
-2. If not running, spawns server as detached child process
-3. Waits up to 30 seconds for server to become healthy
-4. Returns control to client
+Checks `/health` → spawns server if not running → waits up to 30s.
 
 ### WebSocket Client (`src/client/ws-client.ts`)
 
-Handles WebSocket communication with automatic reconnection:
-- Sends typed messages to server
-- Receives and dispatches server messages
-- Reconnects on disconnect (up to 5 attempts)
+Typed messages + auto-reconnect (up to 5 attempts).
 
 ### App Component (`src/client/App.tsx`)
 
-Pure React UI component that:
-- Connects to server via WebSocket
-- Loads session history on join
-- Handles user input and slash commands
-- Shows streaming responses in real-time
-- Displays spectator mode indicator when locked out
+Main React UI orchestrator: manages state via `useReducer`, handles user input, delegates commands, renders messages + dashboard overlay.
+
+### Command Handlers (`src/client/commands/`)
+
+Slash command logic split into focused modules:
+
+| File | Commands |
+|------|----------|
+| `commands/index.ts` | Router: `handleCommand()` dispatches to handlers |
+| `commands/system.ts` | `/model`, `/sessions`, `/memory`, `/context`, `/compact`, `/clear`, `/dashboard`, `/help`, `/tool-mode`, `/stop-server`, `/exit` |
+| `commands/wiki.ts` | All `/wiki` subcommands |
+| `commands/skill.ts` | `/skill` subcommands |
+| `commands/image.ts` | `/paste`, `/attach` |
+| `commands/types.ts` | Shared `CommandContext` interface and helpers |
+
+**Adding a new command:** Add handler in the appropriate file, register in `commands/index.ts`.
 
 ### Multi-Client & Spectator Mode
 
-Multiple CLI clients can connect to the same session simultaneously:
-
-**Lock semantics:**
-- Lock is acquired **only during an active query** (not on join)
-- The client sending a message holds the lock until the response completes
-- Other clients in the session see the conversation in real-time (spectator mode)
-- When the query finishes, the lock is released and any client can send
-
-**Joining a session:**
-- Server sends `session_history` with all past user/assistant messages
-- If another client is actively querying, new joiner enters spectator mode
-- All clients in the session receive streaming updates
-
-**Spectator mode flow:**
-```
-Client A: sends message → acquires lock
-Client B: receives lock_acquired(A) → becomes spectator
-Client B: receives user_message from A → sees what A asked
-Client B: receives stream_delta events → watches response in real-time
-Client A: query finishes → lock_released
-Client B: receives lock_released → can now send messages
-```
+Lock acquired only during active query. Other clients see conversation in real-time (spectator mode). Lock released when query finishes.
 
 ## Key Components
 
 ### Session Management (`src/session/`)
 
-- **Identity**: Each DingTalk `conversationId` maps to a UUID `sessionId`
-- **Storage**: SDK writes transcripts to `~/.claude/projects/{sanitized-cwd}/{sessionId}.jsonl`; `FileSessionStore` mirrors to `data/sessions/{sessionId}/transcript.jsonl`
-- **Mapping**: `SessionMapper` maintains `data/sessions/mapping.json`
-- **Resume**: Checks if SDK session file exists → uses `Options.resume = sessionId` for existing sessions, `Options.sessionId = sessionId` for new sessions (mutually exclusive per SDK spec)
+Each `conversationId` maps to UUID `sessionId`. SDK transcripts in `~/.claude/projects/.../{sessionId}.jsonl`; mirrored to `data/sessions/`.
 
 ### Agent Routing (`src/context/resolve-agent.ts`)
 
-- Routes `conversationId` → Agent name via `data/routing.json`
-- Loads system prompt from `data/agents/{name}.md`
-- Fallback to `data/agents/default.md` if no match
+Routes `conversationId` → Agent name via `data/routing.json`, loads prompt from `data/agents/{name}.md`.
 
 ### Public Memory (`src/memory/`)
 
-- **Write path**: SDK `Stop` hook extracts `last_assistant_message` → appends to `data/memory/pool/{timestamp}.jsonl`
-- **Summarize**: `npm run summarize` reads pool → Claude API → writes `data/memory/public.md` → clears pool
-- **Inject**: `injectMemory` hook reads `public.md` → appends to system prompt as `## Shared Memory` section
+Write: SDK `Stop` hook → `data/memory/pool/{timestamp}.jsonl`. Summarize: `npm run summarize` → `data/memory/public.md`. Inject: `injectMemory` hook appends to system prompt.
 
 ### Skills (`.molly/skills/`)
 
-- Standard Claude Code format: `.md` files with frontmatter in `.molly/skills/`
-- Enabled via `Options.skills: "all"`
-- Example: `create-agent.md` generates new Agent personas
+Standard Claude Code format `.md` files. Enabled via `Options.skills: "all"`. See [`docs/skills.md`](docs/skills.md) for full details.
 
 ### Observability (`src/observability/langfuse.ts`)
 
-- `withLangfuse()` wraps `AsyncGenerator<SDKMessage>` to log traces
-- Requires `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` env vars
-- Gracefully no-ops if keys not set
+`withLangfuse()` wraps `AsyncGenerator<SDKMessage>` to log traces. Requires `LANGFUSE_*` env vars.
+
+### Usage History (`src/server/usage-history.ts`)
+
+Tracks per-query token usage (input, output, cost, model, timestamp) for dashboard trend visualization. Stores last 50 entries per session in-memory.
+
+### Wiki Retrieval Stats (`src/wiki/retrieval-stats.ts`)
+
+Tracks wiki search hit rate for dashboard metrics. Called from `injectWiki` hook on each retrieval.
 
 ## Entry Points
 
@@ -364,251 +305,44 @@ Client B: receives lock_released → can now send messages
 | `src/server/index.ts` | HTTP + WebSocket server entry |
 | `src/client/index.tsx` | Interactive CLI client with React + Ink UI |
 | `src/bot.ts` | DingTalk stream bot, uses pipeline + langfuse |
-| `src/context/pipeline.ts` | Orchestrates 4-step context assembly |
+| `src/context/pipeline.ts` | Orchestrates 5-step context assembly |
 | `src/memory/summarize.ts` | Standalone script for memory summarization |
+
+## Dashboard (`Ctrl+P`)
+
+Full-screen admin panel with 3 tabs for monitoring runtime metrics. See [`docs/dashboard.md`](docs/dashboard.md) for full details.
+
+**Tabs:**
+1. **Token Usage** — Session overview, per-query usage trend chart, last query stats
+2. **Context** — Context window usage bar, per-category breakdown with mini bars, optimization suggestions
+3. **Wiki** — Document/link/tag/orphan counts, retrieval hit rate, directory breakdown, top tags
+
+**Key files:**
+- `src/client/components/Dashboard.tsx` — UI component
+- `src/server/routes/dashboard.ts` — `/api/dashboard` endpoint
+- `src/server/usage-history.ts` — Usage tracking
+- `src/wiki/retrieval-stats.ts` — Retrieval hit rate tracking
 
 ## CLI Architecture (React + Ink)
 
-The CLI is a **React application running in the terminal** using Ink (React for Terminal). It provides a Claude Code-like interactive experience.
+The CLI is a **React application running in the terminal** using Ink. See [`docs/cli.md`](docs/cli.md) for full details on:
+- Component hierarchy and state management
+- Keyboard shortcuts (including `Ctrl+P` for dashboard, `Ctrl+V` for image paste)
+- Slash command system and autocomplete UX
+- Image paste & attachments workflow
+- Deep Research (`/deep`) 5-phase methodology
+- Tool display modes (compact/detail)
+- Server connection status indicators
 
-### Component Hierarchy
+## WikiLLM — Obsidian Wiki Integration
 
-```
-App.tsx (main orchestrator)
-├── MessageDisplay.tsx (user/assistant/tool/system messages)
-│   └── ToolDisplay.tsx (tool-specific rendering: compact/detail modes)
-├── ThinkingIndicator.tsx (spinner during processing)
-├── StatusBar.tsx (model, tokens, cost, status)
-├── InputPrompt.tsx (user input with slash commands)
-└── PermissionDialog.tsx (tool execution permission prompts)
-```
-
-### State Management
-
-Uses `useReducer` with local state defined in `src/client/App.tsx`:
-
-- `messages: Message[]` — conversation history
-- `isProcessing: boolean` — query in progress
-- `currentModel: string` — active model
-- `isSpectator: boolean` — spectator mode flag
-- `toolMode: "compact" | "detail"` — tool display mode
-- `inputTokens, outputTokens, totalCost` — usage stats
-- `connectionStatus: ConnectionStatus` — server connection state (connected/disconnected/reconnecting/failed)
-
-### Streaming Output
-
-Handles `stream_delta` and `stream_end` messages from server:
-- `stream_delta` — incremental text updates
-- `stream_end` — final result and end of response
-
-### Markdown Rendering
-
-Uses `marked` + `marked-terminal` to render assistant responses with:
-- Headings, lists, blockquotes
-- Code blocks with syntax highlighting
-- Bold, italic, inline code
-- Links and emphasis
-
-Configuration in `src/client/components/MessageDisplay.tsx` with custom terminal renderer options.
-
-### Syntax Highlighting
-
-Code blocks are highlighted using `cli-highlight` with language detection:
-- Specified language: `highlight(code, { language: lang })`
-- Auto-detection: `highlight(code)` when no language specified
-- Fallback: plain text if highlighting fails
-
-### Keyboard Shortcuts
-
-| Shortcut | Action |
-|----------|--------|
-| `Enter` | Submit message |
-| `Escape` | Clear input |
-| `Ctrl+C` | Interrupt current operation or exit CLI |
-| `↑/↓` | Navigate permission dialog options |
-
-The InputPrompt component shows contextual hints:
-- "Disabled (spectator mode or processing)" when input is disabled
-- "Type your message... (/ for commands)" when idle
-
-### Slash Commands
-
-Type `/` to see available commands with autocomplete suggestions.
-Commands are defined in `src/shared/commands.ts` — adding a new command only requires updating that file (autocomplete, /help, and execution all derive from it).
-
-| Command | Action |
-|---------|--------|
-| `/model <name>` | Switch model |
-| `/sessions` | List available sessions with timestamps |
-| `/memory` | View public memory content |
-| `/compact` | Context compaction (auto-managed by SDK) |
-| `/tool-mode [mode]` | Tool display: `compact` (default) or `detail` |
-| `/skill <action>` | Manage skills (list, install, remove, enable, disable) |
-| `/wiki <action>` | Wiki commands (search, list, stats, index, ingest) |
-| `/deep <topic>` | Deep research on a topic (⚡ skill command, processed by AI) |
-| `/clear` | Clear screen |
-| `/help` | Show help |
-| `/stop-server` | Stop the server and exit |
-| `/exit` | Exit CLI (server keeps running) |
-| `Ctrl+C` | Interrupt current operation or exit |
-
-**Command types:**
-- **System commands** — handled client-side in `App.tsx` (e.g., `/model`, `/clear`)
-- **Skill commands** (`isSkillCommand: true`) — passed through to the server for the LLM to handle via skills (e.g., `/deep`)
-
-### Deep Research (`/deep`)
-
-Multi-source investigation workflow powered by the `deep-research` skill. The skill is automatically installed as a built-in default during `npm run init` (see `src/skills/builtins.ts`).
-
-**Usage:** `/deep <topic>` — e.g., `/deep 2026年AI芯片市场趋势`
-
-**5-phase methodology** (defined in `.molly/skills/deep-research/skill.md`):
-1. **PLAN** — Decompose topic into 3-5 subtopics with search strategies
-2. **RESEARCH** — Parallel multi-source search (WebSearch + WebFetch), 10-15 sources
-3. **SYNTHESIZE** — Build structured report with inline citations `[1][2]`
-4. **VERIFY** — Citation accuracy and fact consistency check
-5. **PERSIST** — Save as Obsidian-compatible markdown with YAML frontmatter
-
-**Prerequisites:** Configure `webSearch.apiToken` in `.molly/settings.json` for WebSearch tool access.
-
-**Report output:** Reports are saved to `{obsidian.vaultPath}/{obsidian.researchDir}/` (or `data/research/` as fallback) with YAML frontmatter including title, tags, confidence level, and numbered references.
-
-### WikiLLM — Obsidian Wiki Integration
-
-Implements Karpathy's LLM Wiki pattern on top of Obsidian vault with document-level access control. Every conversation **automatically** searches the wiki for relevant context and injects it into the system prompt.
-
-**Automatic injection** (no user action needed):
-```
-User message → extract keywords → WikiRetriever search → permission filter → inject top-K results into systemPrompt
-```
-
-**Obsidian vault structure:**
-```
-{vaultPath}/
-└── Molly/
-    ├── SCHEMA.md          # Wiki schema (agent instructions)
-    ├── Wiki/              # LLM-compiled knowledge pages
-    │   ├── INDEX.md       # Auto-generated index
-    │   ├── concepts/      # Concept entries
-    │   ├── projects/      # Project knowledge
-    │   └── decisions/     # Decision records
-    ├── Raw/               # Raw source documents (immutable)
-    ├── Research/          # Deep research reports
-    └── Memory/            # Public memory
-```
-
-**Explicit commands (`/wiki`):**
-
-| Subcommand | Action |
-|------------|--------|
-| `/wiki search <query>` | Search wiki entries by keyword/tag |
-| `/wiki list` | List all accessible wiki pages |
-| `/wiki stats` | Show wiki statistics (pages, tags, links) |
-| `/wiki index` | Rebuild wiki index from vault |
-| `/wiki ingest <path>` | Compile raw document into wiki pages |
-
-**Server API endpoints:**
-- `GET /api/wiki/search?q=<query>&tag=<tag>` — search with permission filtering
-- `GET /api/wiki/list` — list accessible pages
-- `GET /api/wiki/stats` — vault statistics
-- `POST /api/wiki/index` — rebuild index
-- `POST /api/wiki/ingest` `{ path }` — compile raw → wiki
-
-#### Wiki Permission Model
-
-Each document declares access control via YAML frontmatter:
-
-```yaml
-permission:
-  level: restricted          # public | internal | restricted | private
-  readers:
-    - "@team-lead"           # role match
-    - "user:zhangsan"        # user ID match
-  writers:
-    - "@admin"
-  owner: zhangsan
-```
-
-| Level | Who can read |
-|-------|-------------|
-| `public` | Anyone |
-| `internal` | Any authenticated session (default) |
-| `restricted` | Only listed readers + owner |
-| `private` | Owner only |
-
-**Session identity resolution** (`src/wiki/permission.ts`):
-- CLI sessions → `owner` role (full access)
-- DingTalk sessions → lookup `userId` in `obsidian.permissions.sessionRoles`
-- API sessions → `api-user` default role
-
-#### Wiki Retrieval Architecture
-
-`WikiRetriever` uses multi-signal relevance scoring (no vector DB needed):
-
-| Signal | Weight | Description |
-|--------|--------|-------------|
-| Tag match | 0.4 | Query keyword matches document tags |
-| Title match | 0.3 | Keyword appears in title |
-| Summary match | 0.15 | Keyword appears in summary/abstract |
-| Wikilink boost | 0.1 | Document linked from already-matched docs |
-| Time decay | 0.05 | Recently modified docs get small boost |
-
-**Pipeline integration:** The `injectWiki` hook runs as Step 4 in the context assembly pipeline (between `injectMemory` and `buildOptions`), guarded by `config.obsidian.syncMemory === true`.
-
-### Tool Display Modes
-
-Tool execution can be displayed in two modes, controlled by `/tool-mode`:
-
-- **compact** (default): One-line summary per tool call (e.g., `🔧 Bash: $ ls -la`)
-- **detail**: Full input and output with tool-specific formatting:
-  - **Bash**: Shows command and output
-  - **Edit**: Shows file path with diff-style old/new strings
-  - **Write/Read**: Shows file path and line count/range
-  - **Grep/Glob**: Shows pattern and search path
-
-Tool messages are synchronized across all clients in the session via WebSocket.
-
-### Server Connection Status
-
-The StatusBar displays the server connection status with a color-coded indicator:
-
-| Status | Indicator | Color | Description |
-|--------|-----------|-------|-------------|
-| Connected | ✓ | Green | Successfully connected to server |
-| Connecting | ⟳ | Yellow | Establishing connection to server |
-| Reconnecting | ⟳ | Yellow | Attempting to reconnect (shows attempt count) |
-| Disconnected | ✗ | Red | Not connected to server |
-| Failed | ✗ | Red | Connection failed (shows error reason) |
-
-The connection status is managed by `WebSocketClient` and automatically updates in real-time. Status changes are dispatched to the React state via `SET_CONNECTION_STATUS` action.
-
-### CLI Arguments
-
-```bash
-# Start with default session (cli-local)
-npm run dev:cli
-
-# Start with custom session ID
-npm run dev:cli -- --session my-session
-npm run dev:cli -- --session=another-session
-```
-
-**Slash Command UX:**
-- Type `/` → shows command suggestions panel
-- Type more characters (e.g., `/mod`) → filters suggestions
-- `↑/↓` → navigate filtered commands
-- `Tab` → auto-complete selected command
-- `Enter` → submit selected command
-- `Escape` → clear input
-
-### Session Management in CLI
-
-The CLI maintains a single session identified by `CLI_CONVERSATION_ID = "cli-local"`.
-
-- `/sessions` lists all stored sessions (from both CLI and DingTalk bot)
-- Sessions are sorted by last modified time
-- Current session is marked with `← current`
-- Session data stored in `data/sessions/{sessionId}/transcript.jsonl`
+Implements Karpathy's LLM Wiki pattern with document-level access control. Every conversation automatically searches the wiki. See [`docs/wiki.md`](docs/wiki.md) for full details on:
+- Automatic injection pipeline
+- Obsidian vault structure
+- `/wiki` commands and API endpoints
+- Permission model (public/internal/restricted/private)
+- Multi-signal retrieval scoring (tag, title, summary, wikilink, time)
+- Retrieval stats tracking
 
 ## Extension Patterns
 
@@ -629,199 +363,7 @@ The CLI maintains a single session identified by `CLI_CONVERSATION_ID = "cli-loc
 
 ### Adding and Managing Skills
 
-Molly supports installing skills from multiple providers. Use the `/skill` command to manage skills.
-
-#### Supported Providers
-
-| Provider | Source Format | Example |
-|----------|--------------|---------|
-| **Local** | `local:<path>` or `<path>` | `local:./my-skill`, `./my-skill` |
-| **GitHub** | `github:<owner>/<repo>[/<path>]` | `github:anthropics/claude-code/skills/review` |
-| **GitLab** | `gitlab:<owner>/<repo>[/<path>]` | `gitlab:myorg/myskills/code-review` |
-| **ClawhHub** | `clawhub:<owner>/<name>` | `clawhub:matrixy/agent-browser-clawdbot` |
-| **SkillSh** | `skillsh:<owner>/<repo>/<name>` | `skillsh:vercel-labs/skills/find-skills` |
-| **HTTP** | `<url>` (zip/tar.gz) | `https://example.com/skill.zip` |
-
-#### Installing Skills
-
-**From GitHub:**
-```bash
-/skill install github:anthropics/claude-code/skills/review
-/skill install github:user/repo/path/to/skill@branch  # specific branch
-```
-
-**From GitLab:**
-```bash
-/skill install gitlab:myorg/myskills/code-review
-```
-
-**From ClawhHub:**
-```bash
-/skill install clawhub:matrixy/agent-browser-clawdbot
-```
-
-**From SkillSh:**
-```bash
-/skill install skillsh:vercel-labs/skills/find-skills
-```
-
-**From HTTP URL:**
-```bash
-/skill install https://example.com/my-skill.zip
-/skill install https://example.com/my-skill.tar.gz
-```
-
-**From local path:**
-```bash
-/skill install local:./my-skill
-/skill install /absolute/path/to/skill
-/skill install ./my-skill  # shorthand
-```
-
-#### Managing Installed Skills
-
-**List installed skills:**
-```bash
-/skill list
-```
-
-**View skill details:**
-```bash
-/skill info <skill-name>
-```
-
-**Enable/disable a skill:**
-```bash
-/skill enable <skill-name>
-/skill disable <skill-name>
-```
-
-**Update a skill:**
-```bash
-/skill update <skill-name>  # update specific skill
-```
-
-**Uninstall a skill:**
-```bash
-/skill uninstall <skill-name>
-```
-
-#### Creating a Local Skill
-
-To create a local skill manually:
-
-1. Create `.molly/skills/{skill-name}/` directory
-2. Create `skill.md` with frontmatter:
-   ```markdown
-   ---
-   name: skill-name
-   version: 1.0.0
-   description: What this skill does
-   author: Your Name
-   tags: [tag1, tag2]
-   dependencies: [other-skill]
-   ---
-   
-   # Skill Name
-   
-   Instructions for the agent...
-   
-   ## Usage
-   
-   Describe how to use this skill...
-   ```
-
-#### Skill Directory Structure
-
-```
-.molly/skills/
-├── my-skill/
-│   ├── skill.md          # Skill definition (required)
-│   ├── README.md         # Documentation (optional)
-│   └── config.json       # Configuration (optional)
-└── another-skill/
-    └── skill.md
-```
-
-#### Skill Manifest Fields
-
-| Field | Required | Description |
-|-------|----------|-------------|
-| `name` | Yes | Unique skill identifier (kebab-case) |
-| `version` | Yes | Semantic version (e.g., "1.0.0") |
-| `description` | Yes | Brief description of the skill |
-| `author` | No | Skill author |
-| `tags` | No | Array of tags for categorization |
-| `dependencies` | No | Array of other skill names this skill depends on |
-| `requiredTools` | No | Array of tools this skill requires |
-
-#### Skill Registry
-
-Installed skills are tracked in `data/skills/registry.json`:
-
-```json
-{
-  "skills": [
-    {
-      "name": "my-skill",
-      "version": "1.0.0",
-      "provider": "local",
-      "source": "local:./my-skill",
-      "enabled": true,
-      "installedAt": "2026-05-30T00:00:00.000Z",
-      "checksum": "abc123..."
-    }
-  ]
-}
-```
-
-#### Provider Configuration
-
-**GitHub Token (Optional)**
-
-To avoid GitHub API rate limits when installing skills from GitHub or SkillSh, you can configure a GitHub Personal Access Token:
-
-**Option 1: .molly/settings.json (Recommended)**
-```json
-{
-  "github": {
-    "token": "github_pat_..."
-  }
-}
-```
-
-**Option 2: molly.config.json**
-```json
-{
-  "github": {
-    "token": "github_pat_..."
-  }
-}
-```
-
-**Option 3: Environment Variable**
-```bash
-export GITHUB_TOKEN=github_pat_...
-```
-
-The token is optional but recommended for heavy usage. Without authentication, GitHub limits API requests to 60 per hour from your IP address. With authentication, the limit increases to 5000 requests per hour.
-
-**Required Token Permissions:**
-- `public_repo` (for public repositories)
-- `repo` (for private repositories)
-
-**Other Provider Credentials**
-
-Additional provider credentials can be configured in `data/skills/providers.json`:
-
-```json
-{
-  "gitlab": {
-    "token": "glpat-...",
-    "baseUrl": "https://gitlab.com/api/v4"
-  }
-}
-```
+See [`docs/skills.md`](docs/skills.md) for supported providers, installation, manifest fields, and registry format.
 
 ## Critical Files (Architectural Backbone)
 
@@ -830,22 +372,46 @@ Additional provider credentials can be configured in `data/skills/providers.json
 | `src/shared/protocol.ts` | Client ↔ Server protocol types |
 | `src/shared/commands.ts` | Slash command registry (autocomplete + execution) |
 | `src/server/index.ts` | HTTP + WebSocket server entry |
-| `src/server/routes.ts` | REST API routes (sessions, memory, skills, wiki) |
+| `src/server/auth/types.ts` | TokenEntry, Scope, CredentialData types |
+| `src/server/auth/credential-store.ts` | Token CRUD, validation, file I/O |
+| `src/server/auth/middleware.ts` | Hono HTTP authentication middleware |
+| `src/server/auth/token-watcher.ts` | Background token expiration scanner + connection kicker |
+| `src/server/routes/index.ts` | Route composition — registers all route groups |
+| `src/server/routes/auth.ts` | Token management + login endpoints |
+| `src/server/routes/system.ts` | Health, config, shutdown, context endpoints |
+| `src/server/routes/sessions.ts` | Session CRUD endpoints |
+| `src/server/routes/memory.ts` | Memory read + summarize endpoints |
+| `src/server/routes/skills.ts` | Skill management endpoints |
+| `src/server/routes/wiki.ts` | All wiki endpoints |
+| `src/server/routes/dashboard.ts` | Dashboard aggregated metrics endpoint |
 | `src/server/session-manager.ts` | Session management with lock mechanism |
-| `src/server/query-executor.ts` | SDK query execution with streaming |
+| `src/server/query-executor.ts` | SDK query execution with streaming + usage tracking |
+| `src/server/usage-history.ts` | Per-query usage history for dashboard trends |
 | `src/server/ws-handler.ts` | WebSocket message routing |
 | `src/client/index.tsx` | CLI client entry |
-| `src/client/App.tsx` | Main UI component |
+| `src/client/auth.ts` | Client-side token discovery (ADC pattern) |
+| `src/client/App.tsx` | Main UI component (state, dashboard toggle, command routing) |
 | `src/client/types.ts` | Client-side Message and PermissionRequest types |
 | `src/client/auto-start.ts` | Server auto-start logic |
+| `src/client/clipboard.ts` | Clipboard image reader (macOS/Linux/Windows) + file attachment |
+| `src/client/commands/index.ts` | Slash command router (`handleCommand`) |
+| `src/client/commands/system.ts` | System commands (model, sessions, memory, context, dashboard, help, etc.) |
+| `src/client/commands/wiki.ts` | All /wiki subcommands |
+| `src/client/commands/skill.ts` | /skill subcommands |
+| `src/client/commands/image.ts` | /paste and /attach commands |
+| `src/client/commands/types.ts` | CommandContext interface and helpers |
+| `src/client/hooks/useServerMessages.ts` | WebSocket message handling hook |
 | `src/client/components/MessageDisplay.tsx` | Message rendering (delegates to ToolDisplay) |
 | `src/client/components/ToolDisplay.tsx` | Tool-specific rendering (compact/detail modes) |
+| `src/client/components/Dashboard.tsx` | Admin dashboard panel (Ctrl+P) — usage, context, wiki tabs |
 | `src/client/components/ResearchProgress.tsx` | Deep Research progress panel |
 | `src/client/components/InputPrompt.tsx` | Input with history navigation + slash command autocomplete |
 | `src/context/types.ts` | ContextState and ContextHook interfaces |
 | `src/context/pipeline.ts` | 5-step pipeline orchestrator with hook resolution |
 | `src/context/hooks/build-options.ts` | Final Options assembly (sessionStore, MCP, hooks, skills) |
-| `src/context/hooks/inject-wiki.ts` | Obsidian wiki context injection hook |
+| `src/context/hooks/inject-wiki.ts` | Obsidian wiki context injection hook + retrieval stats tracking |
+| `src/context/analyzer.ts` | Context usage analysis and token estimation |
+| `src/security/prompt-injection.ts` | Prompt injection detection, XML isolation tags, memory sanitization |
 | `src/session/store.ts` | FileSessionStore implementation |
 | `src/memory/pool.ts` | Memory pool read/write |
 | `src/memory/public.ts` | Public memory read/write |
@@ -855,9 +421,14 @@ Additional provider credentials can be configured in `data/skills/providers.json
 | `src/wiki/indexer.ts` | Obsidian vault scanner + frontmatter parser |
 | `src/wiki/permission.ts` | Document-level ACL + session role resolution |
 | `src/wiki/retriever.ts` | Multi-signal wiki retrieval with permission filtering |
+| `src/wiki/retrieval-stats.ts` | Wiki retrieval hit rate tracking for dashboard |
 | `src/wiki/compiler.ts` | Raw → Wiki page compiler + INDEX.md generation |
+| `src/wiki/backlinks.ts` | Reverse link index builder + orphan/suggestion detection |
+| `src/wiki/graph.ts` | Mermaid diagram generator (global/ego/tag-filtered) |
+| `src/wiki/history.ts` | Git-based version history (log, diff, show) |
 | `src/skills/builtins.ts` | Built-in default skill seeding (deep-research) |
 | `src/cli/init.ts` | Interactive init with merge mode + deepMerge utility |
+| `src/cli/auth.ts` | Auth CLI (show, list, create, revoke, login) |
 
 ## Configuration
 
@@ -878,14 +449,6 @@ Additional provider credentials can be configured in `data/skills/providers.json
 2. **相关功能测试** - 测试与新功能相关的所有周边功能
 3. **集成测试** - 验证功能间的交互和数据流
 4. **回归测试** - 确保新功能没有破坏现有功能
-
-**测试范围示例：**
-- 新功能：`/skill install`
-  - 测试：install → list → enable/disable → update → uninstall
-  - 验证：registry.json 文件更新、.molly/skills/ 目录创建、文件下载完整性
-- 新功能：配置系统
-  - 测试：init → 加载配置 → 优先级验证 → 环境变量覆盖
-  - 验证：.molly/settings.json 读取、.env 回退、配置合并逻辑
 
 **测试检查清单：**
 - [ ] 所有相关 API 端点正常响应

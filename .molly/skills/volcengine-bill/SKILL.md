@@ -1,9 +1,9 @@
 ---
 name: volcengine-bill
-description: 查询火山引擎（Volcengine）账单数据，支持账号汇总、产品汇总、账单明细、分账账单，以及本地数据下载与管理
+description: 查询火山引擎（Volcengine）账单数据，支持账号汇总、产品汇总、账单明细、分账账单、按天分摊账单，以及本地数据下载与管理
 ---
 
-查询火山引擎（Volcengine）账单数据，支持账号汇总、产品汇总、账单明细、分账账单，以及本地数据下载与管理。
+查询火山引擎（Volcengine）账单数据，支持账号汇总、产品汇总、账单明细、分账账单、按天分摊账单，以及本地数据下载与管理。
 
 ## 脚本位置
 
@@ -20,6 +20,7 @@ description: 查询火山引擎（Volcengine）账单数据，支持账号汇总
 - `/volcengine-bill product [YYYY-MM] [产品名称]` — 查询账单总览（产品汇总）
 - `/volcengine-bill detail [YYYY-MM] [产品名称]` — 查询账单明细
 - `/volcengine-bill split [YYYY-MM] [产品名称]` — 查询分账账单
+- `/volcengine-bill daily [YYYY-MM] [--date YYYY-MM-DD] [--product 产品名称]` — 按天分摊账单
 
 **本地数据管理：**
 - `/volcengine-bill download [--cycle YYYY-MM]` — 下载全量账单到本地（默认当月）
@@ -28,6 +29,23 @@ description: 查询火山引擎（Volcengine）账单数据，支持账号汇总
 - `/volcengine-bill delete --name 账号 --cycle YYYY-MM` — 删除本地数据
 
 如果不带参数，默认执行 `product` 查询当月产品汇总。
+
+## daily 子命令详情
+
+使用 `ListAmortizedCostBillDaily` API 查询按天粒度的分摊账单。与 `detail`/`split` 不同，此 API 能返回每天的数据。
+
+**用法：**
+- `daily --cycle YYYY-MM --date YYYY-MM-DD` — 查询指定日期
+- `daily --cycle YYYY-MM` — 遍历整月所有日期（每天一条请求）
+- `daily --cycle YYYY-MM --product "字节跳动大模型服务（豆包大模型）"` — 按产品过滤
+- `daily --amortized-type 1|2|3` — 分摊类型：1=当期 2=摊销 3=按量计费分摊（默认 3）
+
+**返回字段：**
+- `amortized_day`: 日期
+- `product_zh`: 产品名称
+- `config_name`: 配置名称（模型名）
+- `now_amortized_payable_amount`: 应付金额
+- `billing_mode`: 计费模式
 
 ## 平台适配
 
@@ -61,7 +79,30 @@ description: 查询火山引擎（Volcengine）账单数据，支持账号汇总
 
 ## 产品名称参考
 
-常用产品英文名称: ECS(云服务器), VPC(私有网络), EBS(弹性块存储), CLB(负载均衡), NAT(NAT网关), EIP(弹性公网IP), Redis, RDS_MySQL, TOS(对象存储), CDN, Ark(火山方舟)
+`--product` 参数需要传**产品代码**（英文），不是中文名称。常用产品代码：
+
+| 产品代码 | 中文名称 |
+|----------|----------|
+| `ark_bd` | 字节跳动大模型服务（豆包大模型） |
+| `ark_open_source_llm` | 开源LLM模型 |
+| `aicc_token_oslm` | 开源大模型-AICC版 |
+| `aicc_token` | 豆包大模型-AICC版 |
+| `Doubao-image-generation` | 豆包图片生成大模型 |
+| `Doubao-Seedream` | 豆包图像创作模型 |
+| `VDB_KnowledgeBase` | 火山方舟大模型服务平台-知识库 |
+| `ECS` | 云服务器 |
+| `VPC` | 私有网络 |
+| `EBS` | 弹性块存储 |
+| `CLB` | 负载均衡 |
+| `NAT` | NAT网关 |
+| `EIP` | 弹性公网IP |
+| `Redis` | 云数据库 Redis 版 |
+| `RDS_MySQL` | 云数据库 MySQL 版 |
+| `TOS` | 对象存储 |
+| `CDN` | CDN |
+| `TLS` | 日志服务 |
+
+> **注意**：如果不确定产品代码，可以先用 `overview` 或 `product` 子命令查询，返回结果中的 `product` 字段即为产品代码。
 
 ## 常见问题
 

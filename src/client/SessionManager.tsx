@@ -4,6 +4,7 @@ import { SessionSelector } from "./components/SessionSelector.js";
 import { SessionConflictDialog } from "./components/SessionConflictDialog.js";
 import { NewSessionInput } from "./components/NewSessionInput.js";
 import { App } from "./App.js";
+import { authFetch } from "./auth.js";
 import type { WebSocketClient } from "./ws-client.js";
 import type { SessionInfo } from "../shared/protocol.js";
 
@@ -34,8 +35,8 @@ export function SessionManager({
   useEffect(() => {
     async function initialize() {
       try {
-        // Fetch existing sessions
-        const response = await fetch(`${httpUrl}/api/sessions`);
+        // Fetch existing sessions (with auth)
+        const response = await authFetch(`${httpUrl}/api/sessions`);
         if (!response.ok) {
           throw new Error(`Failed to fetch sessions: ${response.statusText}`);
         }

@@ -60,6 +60,8 @@ export function StatusBar({ model, isSpectator, inputTokens, outputTokens, total
             Tokens: {inputTokens} → {outputTokens}
           </Text>
           <Text color="yellow"> | ${totalCost.toFixed(4)}</Text>
+          <Text color="gray"> │ </Text>
+          <Text color="gray" dimColor>Ctrl+P dashboard</Text>
         </Box>
       </Box>
     </Box>

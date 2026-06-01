@@ -43,6 +43,8 @@ const TEMPLATE_SETTINGS = {
     vaultPath: "",
     researchDir: "Molly/Research",
     memoryDir: "Molly/Memory",
+    wikiDir: "Molly/Wiki",
+    rawDir: "Molly/Raw",
     syncMemory: false
   }
 };
@@ -298,9 +300,17 @@ async function init() {
 
   // Create .gitignore for sensitive data
   const gitignorePath = join(mollyPath, ".gitignore");
+  const gitignoreContent = "settings.json\ncredentials.json\n";
   if (!existsSync(gitignorePath)) {
-    writeFileSync(gitignorePath, "settings.json\n", "utf-8");
+    writeFileSync(gitignorePath, gitignoreContent, "utf-8");
     console.log(`✅ .gitignore 已创建（保护敏感配置）`);
+  } else {
+    // Ensure credentials.json is in .gitignore
+    const existing = readFileSync(gitignorePath, "utf-8");
+    if (!existing.includes("credentials.json")) {
+      writeFileSync(gitignorePath, existing + "\ncredentials.json\n", "utf-8");
+      console.log(`✅ .gitignore 已更新（添加 credentials.json）`);
+    }
   }
 
   // Seed built-in default skills

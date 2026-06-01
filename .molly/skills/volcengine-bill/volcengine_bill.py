@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import volcenginesdkcore
@@ -151,6 +151,109 @@ def list_split_bill_detail(
     return {"list": all_items, "total": len(all_items)}
 
 
+def list_amortized_cost_bill_daily(
+    amortized_day: str,
+    amortized_month: str,
+    bill_period: str,
+    amortized_type: list = None,
+    product: list = None,
+    billing_mode: list = None,
+    limit: int = 300,
+) -> dict:
+    """按天查询分摊账单（ListAmortizedCostBillDaily）
+
+    支持按日粒度查询账单明细，包含每个产品/配置当天的分摊金额。
+    与 ListBillDetail 不同，此 API 能返回按天粒度的数据。
+
+    Args:
+        amortized_day: 查询日期 YYYY-MM-DD
+        amortized_month: 分摊月份 YYYY-MM
+        bill_period: 账期 YYYY-MM
+        amortized_type: 分摊类型列表，默认 ['3']（按量计费分摊）
+                       1=当期 2=摊销 3=按量计费分摊
+        product: 产品名称列表
+        billing_mode: 计费模式列表
+        limit: 每页条数
+    """
+    if billing_mode is None:
+        billing_mode = ["1", "2"]
+    if amortized_type is None:
+        amortized_type = ["3"]
+    client = create_client()
+    all_items = []
+    offset = 0
+
+    while True:
+        request = volcenginesdkbilling.ListAmortizedCostBillDailyRequest(
+            amortized_day=amortized_day,
+            amortized_month=amortized_month,
+            amortized_type=amortized_type,
+            bill_period=bill_period,
+            product=product,
+            billing_mode=billing_mode,
+            limit=limit,
+            offset=offset,
+            need_record_num=1,
+        )
+        resp = client.list_amortized_cost_bill_daily(request)
+        data = resp.to_dict()
+        items = data.get("list", [])
+        all_items.extend(items)
+        total = data.get("total", 0)
+        if not items or offset + limit >= total:
+            break
+        offset += limit
+
+    return {"list": all_items, "total": len(all_items)}
+
+
+def list_amortized_cost_bill_daily_month(
+    bill_period: str,
+    amortized_type: list = None,
+    product: list = None,
+    billing_mode: list = None,
+    progress_callback=None,
+    limit: int = 300,
+) -> dict:
+    """遍历整月每天查询分摊账单
+
+    Args:
+        bill_period: 账期 YYYY-MM
+        amortized_type: 分摊类型列表
+        product: 产品名称列表
+        billing_mode: 计费模式列表
+        progress_callback: 进度回调 (day_str, count) -> None
+        limit: 每页条数
+    """
+    year, month = map(int, bill_period.split("-"))
+    first = datetime(year, month, 1)
+    if month == 12:
+        last = datetime(year + 1, 1, 1) - timedelta(days=1)
+    else:
+        last = datetime(year, month + 1, 1) - timedelta(days=1)
+
+    all_items = []
+    d = first
+    while d <= last:
+        day_str = d.strftime("%Y-%m-%d")
+        result = list_amortized_cost_bill_daily(
+            amortized_day=day_str,
+            amortized_month=bill_period,
+            bill_period=bill_period,
+            amortized_type=amortized_type,
+            product=product,
+            billing_mode=billing_mode,
+            limit=limit,
+        )
+        items = result.get("list", [])
+        all_items.extend(items)
+        if progress_callback:
+            progress_callback(day_str, len(items))
+        d += timedelta(days=1)
+
+    return {"list": all_items, "total": len(all_items)}
+
+
 # ── 本地数据管理 ──────────────────────────────────────────────
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -272,6 +375,39 @@ def format_prod_overview(data: dict) -> str:
     return "\n".join(lines)
 
 
+def format_daily(data: dict) -> str:
+    """格式化按天分摊账单输出"""
+    items = data.get("list", [])
+    if not items:
+        return "无按天分摊账单数据"
+
+    lines = [f"## 按天分摊账单 (共 {data.get('total', len(items))} 条)"]
+    lines.append("")
+
+    total_payable = sum(float(i.get("now_amortized_payable_amount", 0) or 0) for i in items)
+    lines.append(f"**应付总额: ¥{total_payable:.2f}**")
+    lines.append("")
+    lines.append("| 日期 | 产品 | 配置名称 | 计费模式 | 应付 |")
+    lines.append("|------|------|----------|----------|------|")
+
+    for item in sorted(
+        items,
+        key=lambda x: float(x.get("now_amortized_payable_amount", 0) or 0),
+        reverse=True,
+    )[:50]:
+        day = item.get("amortized_day", "-")
+        product = item.get("product_zh", item.get("product", "未知"))
+        config = item.get("config_name", "-")
+        mode = item.get("billing_mode", "-")
+        payable = float(item.get("now_amortized_payable_amount", 0) or 0)
+        lines.append(f"| {day} | {product} | {config} | {mode} | ¥{payable:.2f} |")
+
+    if len(items) > 50:
+        lines.append(f"\n_（仅显示前 50 条，共 {len(items)} 条）_")
+
+    return "\n".join(lines)
+
+
 def format_bill_detail(data: dict) -> str:
     """格式化账单明细输出"""
     items = data.get("list", [])
@@ -335,6 +471,16 @@ def main():
     p_split.add_argument("--date", default=None, help="账单日期 YYYY-MM-DD")
     p_split.add_argument("--json", action="store_true", help="输出原始 JSON")
 
+    # daily - 按天分摊账单
+    p_daily = subparsers.add_parser("daily", help="按天分摊账单 (ListAmortizedCostBillDaily)")
+    p_daily.add_argument("--cycle", default=datetime.now().strftime("%Y-%m"), help="账期 YYYY-MM")
+    p_daily.add_argument("--date", default=None, help="查询日期 YYYY-MM-DD (不指定则遍历整月)")
+    p_daily.add_argument("--product", default=None, help="产品名称")
+    p_daily.add_argument("--mode", default=None, help="计费模式")
+    p_daily.add_argument("--amortized-type", default="3", choices=["1", "2", "3"],
+                         help="分摊类型: 1=当期 2=摊销 3=按量计费分摊 (默认 3)")
+    p_daily.add_argument("--json", action="store_true", help="输出原始 JSON")
+
     # download - 下载并保存全量账单
     p_download = subparsers.add_parser("download", help="下载并保存全量账单到本地")
     p_download.add_argument("--cycle", default=datetime.now().strftime("%Y-%m"), help="账期 YYYY-MM (默认当月)")
@@ -346,7 +492,7 @@ def main():
     p_show = subparsers.add_parser("show", help="展示本地已保存的账单数据")
     p_show.add_argument("--name", required=True, help="账号名")
     p_show.add_argument("--cycle", required=True, help="账期 YYYY-MM")
-    p_show.add_argument("--type", default="product", choices=["overview", "product", "detail", "split"],
+    p_show.add_argument("--type", default="product", choices=["overview", "product", "detail", "split", "daily"],
                         help="数据类型 (默认 product)")
 
     # delete - 删除本地数据
@@ -408,6 +554,41 @@ def main():
             else:
                 print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
 
+        elif args.command == "daily":
+            amortized_type = [args.amortized_type] if args.amortized_type else ["3"]
+
+            if args.date:
+                # Query single day
+                result = list_amortized_cost_bill_daily(
+                    amortized_day=args.date,
+                    amortized_month=args.cycle,
+                    bill_period=args.cycle,
+                    amortized_type=amortized_type,
+                    product=parse_product(args.product),
+                    billing_mode=parse_mode(args.mode),
+                )
+                if args.json:
+                    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+                else:
+                    print(format_daily(result))
+            else:
+                # Iterate over entire month
+                def progress(day, count):
+                    print(f"  {day}: {count} 条", file=sys.stderr)
+
+                print(f"正在查询 {args.cycle} 整月按天分摊账单...", file=sys.stderr)
+                result = list_amortized_cost_bill_daily_month(
+                    bill_period=args.cycle,
+                    amortized_type=amortized_type,
+                    product=parse_product(args.product),
+                    billing_mode=parse_mode(args.mode),
+                    progress_callback=progress,
+                )
+                if args.json:
+                    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+                else:
+                    print(format_daily(result))
+
         elif args.command == "download":
             print(f"正在下载 {args.cycle} 账单数据...")
             account = resolve_account_name(args.cycle)
@@ -421,17 +602,24 @@ def main():
             product = list_bill_overview_by_prod(args.cycle)
             save_data(account, args.cycle, "product", product)
 
-            print("  [3/4] 账单明细...")
+            print("  [3/5] 账单明细...")
             detail = list_bill_detail(args.cycle)
             save_data(account, args.cycle, "detail", detail)
 
-            print("  [4/4] 分账账单...")
+            print("  [4/5] 分账账单...")
             split = list_split_bill_detail(args.cycle)
             save_data(account, args.cycle, "split", split)
 
+            print("  [5/5] 按天分摊账单 (遍历整月)...")
+            daily = list_amortized_cost_bill_daily_month(
+                bill_period=args.cycle,
+                progress_callback=lambda day, count: print(f"    {day}: {count} 条", file=sys.stderr),
+            )
+            save_data(account, args.cycle, "daily", daily)
+
             target = DATA_DIR / account / args.cycle
             print(f"\n已保存到: {target.relative_to(SCRIPT_DIR)}/")
-            print(f"  overview.json  product.json  detail.json  split.json")
+            print(f"  overview.json  product.json  detail.json  split.json  daily.json")
 
         elif args.command == "list":
             accounts = list_saved_accounts()
@@ -454,6 +642,8 @@ def main():
                 print(format_prod_overview(result))
             elif args.type == "detail":
                 print(format_bill_detail(result))
+            elif args.type == "daily":
+                print(format_daily(result))
             else:
                 print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
 

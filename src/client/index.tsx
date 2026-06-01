@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { ensureServerRunning } from "./auto-start.js";
 import { WebSocketClient } from "./ws-client.js";
 import { SessionManager } from "./SessionManager.js";
+import { discoverToken, authFetch } from "./auth.js";
 import type { SessionInfo } from "../shared/protocol.js";
 
 const SERVER_URL = process.env.MOLLY_SERVER_URL || "ws://localhost:7890";
@@ -50,8 +51,19 @@ function formatRelativeTime(timestamp: number): string {
 async function listSessions(): Promise<void> {
   await ensureServerRunning();
 
+  // Discover token before making API calls
+  const token = discoverToken();
+  if (!token) {
+    console.error(
+      "❌ No authentication token found.\n" +
+      "   Run 'npm run auth show' on the server machine to get a token,\n" +
+      "   or set MOLLY_SERVER_TOKEN environment variable."
+    );
+    process.exit(1);
+  }
+
   try {
-    const response = await fetch(`${HTTP_URL}/api/sessions`);
+    const response = await authFetch(`${HTTP_URL}/api/sessions`);
     if (!response.ok) {
       throw new Error(`Failed to fetch sessions: ${response.statusText}`);
     }
@@ -103,8 +115,19 @@ async function main() {
     // Generate unique client ID
     const clientId = randomUUID();
 
-    // Connect to server
-    const wsClient = new WebSocketClient(SERVER_URL, clientId);
+    // Discover authentication token
+    const token = discoverToken();
+    if (!token) {
+      console.error(
+        "❌ No authentication token found.\n" +
+        "   Run 'npm run auth show' on the server machine to get a token,\n" +
+        "   or set MOLLY_SERVER_TOKEN environment variable."
+      );
+      process.exit(1);
+    }
+
+    // Connect to server with token
+    const wsClient = new WebSocketClient(SERVER_URL, clientId, token);
     await wsClient.connect();
 
     // Render session manager (handles selection and joining)

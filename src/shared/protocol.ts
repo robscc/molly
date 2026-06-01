@@ -41,6 +41,7 @@ export type ServerMessage =
   | { type: "permission_request"; requestId: string; toolName: string; toolInput: Record<string, unknown> }
   | { type: "usage"; sessionId: string; inputTokens: number; outputTokens: number; cost: number }
   | { type: "error"; message: string }
+  | { type: "kicked"; reason: "token_expired" | "token_revoked" | "manual"; message: string }
   | { type: "welcome"; clientId: string; serverVersion: string }
   | { type: "joined"; sessionId: string; conversationId: string; isSpectator: boolean }
   | { type: "config_update"; currentModel: string; availableModels: string[] }
@@ -83,6 +84,30 @@ export interface SummarizeResponse {
   success: boolean;
   message: string;
   summaryLength?: number;
+}
+
+// ─── Context API types ─────────────────────────────────────────
+
+export interface ContextCategory {
+  name: string;
+  label: string;
+  tokens: number;
+  items?: number;
+  detail?: string;
+}
+
+export interface ContextBreakdown {
+  model: string;
+  contextWindow: number;
+  categories: ContextCategory[];
+  totalEstimated: number;
+  usagePercent: number;
+  suggestions: string[];
+  lastUsage?: {
+    inputTokens: number;
+    outputTokens: number;
+    cost: number;
+  };
 }
 
 // Session Alias API types

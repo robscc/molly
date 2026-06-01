@@ -9,23 +9,61 @@ interface AppState {
   availableModels: string[];
 }
 
+/** Auth context passed from WebSocket verifyClient */
+export interface WsAuth {
+  tokenId: string;
+  scope: string;
+}
+
 interface ClientConnection {
   id: string;
   ws: WebSocket;
   clientId: string;
   sessionId?: string;
   isSpectator: boolean;
+  tokenId?: string;
+  tokenScope?: string;
 }
 
 const connections = new Map<string, ClientConnection>();
 
-export function handleWebSocket(ws: WebSocket, state: AppState) {
+// ─── Connection Registry (used by TokenWatcher) ───
+
+/** Get all connections associated with a given token ID */
+export function getConnectionsByToken(tokenId: string): ClientConnection[] {
+  return [...connections.values()].filter((c) => c.tokenId === tokenId);
+}
+
+/** Remove a connection from the registry */
+export function removeConnection(connectionId: string): void {
+  connections.delete(connectionId);
+}
+
+/** Broadcast a message to all clients in a session */
+export function broadcastToSession(sessionId: string, message: ServerMessage): void {
+  for (const conn of connections.values()) {
+    if (conn.sessionId === sessionId) {
+      sendToClient(conn, message);
+    }
+  }
+}
+
+/** Send a message to a specific connection */
+function sendToClient(connection: ClientConnection, message: ServerMessage) {
+  if (connection.ws.readyState === WebSocket.OPEN) {
+    connection.ws.send(JSON.stringify(message));
+  }
+}
+
+export function handleWebSocket(ws: WebSocket, state: AppState, auth: WsAuth | null) {
   const connectionId = randomUUID();
   const connection: ClientConnection = {
     id: connectionId,
     ws,
     clientId: "",
     isSpectator: false,
+    tokenId: auth?.tokenId,
+    tokenScope: auth?.scope,
   };
 
   connections.set(connectionId, connection);
@@ -54,29 +92,31 @@ export function handleWebSocket(ws: WebSocket, state: AppState) {
   });
 
   ws.on("close", () => {
-    if (connection.sessionId && connection.clientId) {
-      sessionManager.leaveSession(connection.sessionId, connection.clientId);
-
-      // Release lock if this client held it
-      if (sessionManager.getLockHolder(connection.sessionId) === connection.clientId) {
-        sessionManager.releaseLock(connection.sessionId);
-        // Notify remaining clients
-        const clients = sessionManager.getConnectedClients(connection.sessionId);
-        for (const clientId of clients) {
-          const conn = Array.from(connections.values()).find((c) => c.clientId === clientId);
-          if (conn) {
-            sendToClient(conn, { type: "lock_released", sessionId: connection.sessionId! });
-          }
-        }
-      }
-    }
+    cleanupConnection(connection);
     connections.delete(connectionId);
   });
 
   ws.on("error", (err) => {
     console.error(`WebSocket error for ${connectionId}:`, err);
+    cleanupConnection(connection);
     connections.delete(connectionId);
   });
+}
+
+/** Clean up session state when a connection closes */
+function cleanupConnection(connection: ClientConnection) {
+  if (connection.sessionId && connection.clientId) {
+    sessionManager.leaveSession(connection.sessionId, connection.clientId);
+
+    // Release lock if this client held it
+    if (sessionManager.getLockHolder(connection.sessionId) === connection.clientId) {
+      sessionManager.releaseLock(connection.sessionId);
+      broadcastToSession(connection.sessionId, {
+        type: "lock_released",
+        sessionId: connection.sessionId,
+      });
+    }
+  }
 }
 
 async function handleMessage(
@@ -215,13 +255,7 @@ async function handleMessage(
 
       // Broadcast callback for query events
       const broadcastMessage = (msg: ServerMessage) => {
-        const clients = sessionManager.getConnectedClients(sessionId);
-        for (const client of clients) {
-          const conn = Array.from(connections.values()).find((c) => c.clientId === client);
-          if (conn) {
-            sendToClient(conn, msg);
-          }
-        }
+        broadcastToSession(sessionId, msg);
       };
 
       // Execute query
@@ -278,11 +312,5 @@ async function handleMessage(
       // TODO: Implement permission system
       break;
     }
-  }
-}
-
-function sendToClient(connection: ClientConnection, message: ServerMessage) {
-  if (connection.ws.readyState === WebSocket.OPEN) {
-    connection.ws.send(JSON.stringify(message));
   }
 }

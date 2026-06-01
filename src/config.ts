@@ -9,6 +9,7 @@ export type Config = {
   anthropicAuthHeader?: string;
   dingtalkAppKey: string;
   dingtalkAppSecret: string;
+  dingtalkCardTemplateId?: string;
   model: string;
   availableModels: string[];
   maxTurns: number;
@@ -28,6 +29,8 @@ export type Config = {
     vaultPath: string;
     researchDir: string;
     memoryDir: string;
+    wikiDir: string;
+    rawDir: string;
     syncMemory: boolean;
   };
 };
@@ -45,6 +48,7 @@ type MollySettings = {
   dingtalk?: {
     appKey?: string;
     appSecret?: string;
+    cardTemplateId?: string;
   };
   langfuse?: {
     enabled?: boolean;
@@ -61,6 +65,8 @@ type MollySettings = {
     vaultPath?: string;
     researchDir?: string;
     memoryDir?: string;
+    wikiDir?: string;
+    rawDir?: string;
     syncMemory?: boolean;
   };
 };
@@ -141,6 +147,7 @@ export function loadConfig(): Config {
       : process.env.ANTHROPIC_AUTH_HEADER,
     dingtalkAppKey,
     dingtalkAppSecret,
+    dingtalkCardTemplateId: settings.dingtalk?.cardTemplateId,
     model,
     availableModels,
     maxTurns: parseInt(process.env.MOLLY_MAX_TURNS || "200", 10),
@@ -164,6 +171,8 @@ export function loadConfig(): Config {
       vaultPath: settings.obsidian.vaultPath,
       researchDir: settings.obsidian.researchDir ?? "Molly/Research",
       memoryDir: settings.obsidian.memoryDir ?? "Molly/Memory",
+      wikiDir: settings.obsidian.wikiDir ?? "Molly/Wiki",
+      rawDir: settings.obsidian.rawDir ?? "Molly/Raw",
       syncMemory: settings.obsidian.syncMemory ?? false,
     } : undefined,
   };

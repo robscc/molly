@@ -1,7 +1,17 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Box, Text, useInput } from "ink";
-import TextInput from "ink-text-input";
+import { TextInput } from "./TextInput.js";
 import { ALL_COMMANDS, type SlashCommand } from "../../shared/commands.js";
+import { getRegisteredCommands } from "../commands/registry.js";
+import { authFetch } from "../auth.js";
+import { API_BASE } from "../commands/types.js";
+import {
+  computeCompletions,
+  activeArgSource,
+  type CompletionItem,
+  type CompletionResult,
+} from "../completion.js";
+import { listPathCompletions } from "../file-complete.js";
 import type { AttachedImage } from "../clipboard.js";
 import { formatFileSize, clipboardHasImage } from "../clipboard.js";
 
@@ -14,6 +24,8 @@ interface InputPromptProps {
   initialHistory?: string[];
   /** Extra slash commands to add to autocomplete (e.g., dynamically loaded from skills) */
   extraCommands?: SlashCommand[];
+  /** Available model names, used for `/model` argument autocomplete */
+  availableModels?: string[];
   /** Attached images to show in the input area */
   attachments?: AttachedImage[];
   /** Called when user presses Escape to clear attachments */
@@ -29,28 +41,124 @@ interface InputPromptProps {
 /** How often to poll clipboard for new images (ms). Only active on macOS. */
 const CLIPBOARD_POLL_INTERVAL = 3000;
 
-export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHistory, extraCommands, attachments, onClearAttachments, onPaste, isProcessing, onInterrupt }: InputPromptProps) {
+/** Friendly footer label per completion kind. */
+const KIND_LABEL: Record<CompletionResult["kind"], string> = {
+  command: "commands",
+  subcommand: "subcommands",
+  arg: "values",
+  mention: "files",
+};
+
+export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHistory, extraCommands, availableModels, attachments, onClearAttachments, onPaste, isProcessing, onInterrupt }: InputPromptProps) {
   const [value, setValue] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [tempInput, setTempInput] = useState("");
   const [clipboardImageHint, setClipboardImageHint] = useState(false);
 
-  const attachmentCount = attachments?.length ?? 0;
-  const lastPolledWithAttachments = useRef(attachmentCount);
+  // Live data sources for argument completion. Sessions are fetched once;
+  // skills are refreshed on demand (see below) since they change mid-session.
+  const [skills, setSkills] = useState<string[]>([]);
+  const [sessions, setSessions] = useState<string[]>([]);
+  const fetchedDynamic = useRef(false);
+  // Tracks whether the cursor was in a skills-arg slot on the previous render,
+  // so we re-fetch only on the false→true edge (once per entry).
+  const inSkillArgCtx = useRef(false);
 
-  // Merge built-in commands with any extra commands passed in
+  // Async file-path matches for the current "@token".
+  const [mentionMatches, setMentionMatches] = useState<CompletionItem[]>([]);
+
+  const attachmentCount = attachments?.length ?? 0;
+
+  // Merge built-in commands, registered feature commands, and any extras
+  const baseCommands = [...ALL_COMMANDS, ...getRegisteredCommands()];
   const commands = extraCommands
-    ? [...ALL_COMMANDS, ...extraCommands]
-    : ALL_COMMANDS;
+    ? [...baseCommands, ...extraCommands]
+    : baseCommands;
 
   // Use external history directly (derived from session messages in App)
   const history = initialHistory ?? [];
 
-  const isSlashMode = value.startsWith("/") && !value.includes(" ");
-  const filteredCommands = isSlashMode
-    ? commands.filter((c) => c.cmd.startsWith(value.toLowerCase()))
-    : [];
+  // ─── Compute current completion context ───
+  const completion = computeCompletions(value, {
+    commands,
+    models: availableModels ?? [],
+    skills,
+    sessions,
+    mentionMatches,
+  });
+  const hasCompletions = !isDisabled && !!completion && completion.items.length > 0;
+  const itemCount = completion?.items.length ?? 0;
+
+  // Clamp selection if the item list shrank (e.g. the user typed more chars).
+  useEffect(() => {
+    if (selectedIndex >= itemCount) {
+      setSelectedIndex(0);
+    }
+  }, [itemCount, selectedIndex]);
+
+  // ─── Lazy fetch of sessions (first time the input is used) ───
+  // Powers future session-arg completion. Sessions rarely change mid-session,
+  // so once is enough. Skills are handled separately (refreshed on demand).
+  useEffect(() => {
+    if (fetchedDynamic.current) return;
+    fetchedDynamic.current = true;
+    (async () => {
+      try {
+        const res = await authFetch(`${API_BASE}/api/sessions`);
+        if (res.ok) {
+          const data = (await res.json()) as { sessions?: { conversationId: string }[] };
+          setSessions((data.sessions ?? []).map((s) => s.conversationId));
+        }
+      } catch {
+        // ignore
+      }
+    })();
+  }, []);
+
+  // ─── Refresh skills when entering a skills-arg context ───
+  // Skills can be installed/removed/enabled/disabled mid-session, so a list
+  // cached once goes stale. Re-fetch each time the cursor enters a slot that
+  // draws from skills (e.g. "/skill remove …"), firing on the false→true edge
+  // so we fetch once per entry rather than on every keystroke.
+  useEffect(() => {
+    const inCtx = activeArgSource(value) === "skills";
+    if (inCtx && !inSkillArgCtx.current) {
+      (async () => {
+        try {
+          const res = await authFetch(`${API_BASE}/api/skills`);
+          if (res.ok) {
+            const data = (await res.json()) as { skills?: { name: string; enabled: boolean }[] };
+            setSkills((data.skills ?? []).filter((s) => s.enabled).map((s) => s.name));
+          }
+        } catch {
+          // Server may not expose skills; ignore.
+        }
+      })();
+    }
+    inSkillArgCtx.current = inCtx;
+  }, [value]);
+
+  // ─── Async @mention file lookup ───
+  // Watch the active "@token" and list matching paths. Debounced lightly to
+  // avoid a readdir on every keystroke.
+  useEffect(() => {
+    const m = value.match(/(\S*)$/);
+    const token = m ? m[1] : "";
+    if (!token.startsWith("@")) {
+      if (mentionMatches.length > 0) setMentionMatches([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(async () => {
+      const items = await listPathCompletions(token.slice(1));
+      if (active) setMentionMatches(items);
+    }, 80);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [value]);
 
   // ─── Clipboard polling ───
   // On macOS, periodically check if clipboard has an image.
@@ -89,6 +197,14 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
     }
   }, [attachmentCount]);
 
+  /** Apply the currently-selected completion item to the input. */
+  const applySelected = () => {
+    if (!completion || completion.items.length === 0) return;
+    const item = completion.items[selectedIndex] ?? completion.items[0];
+    setValue(completion.apply(value, item));
+    setSelectedIndex(0);
+  };
+
   // Only handle keyboard when NOT disabled
   useInput((input, key) => {
     if (isDisabled) return;
@@ -102,8 +218,8 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
       return;
     }
 
-    // Handle history navigation (only when not in slash command mode or when no slash commands match)
-    if (!isSlashMode || filteredCommands.length === 0) {
+    // Handle history navigation (only when the completion menu is not showing)
+    if (!hasCompletions) {
       if (key.upArrow) {
         if (history.length > 0 && historyIndex < history.length - 1) {
           // Save current input when first pressing up
@@ -128,18 +244,18 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
       }
     }
 
-    // Handle slash command navigation
-    if (isSlashMode && filteredCommands.length > 0) {
+    // Handle completion menu navigation
+    if (hasCompletions && completion) {
       if (key.upArrow) {
         setSelectedIndex((prev) =>
-          prev > 0 ? prev - 1 : filteredCommands.length - 1
+          prev > 0 ? prev - 1 : completion.items.length - 1
         );
       } else if (key.downArrow) {
         setSelectedIndex((prev) =>
-          prev < filteredCommands.length - 1 ? prev + 1 : 0
+          prev < completion.items.length - 1 ? prev + 1 : 0
         );
       } else if (key.tab) {
-        setValue(filteredCommands[selectedIndex].cmd + " ");
+        applySelected();
       }
     }
 
@@ -148,6 +264,7 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
       setSelectedIndex(0);
       setHistoryIndex(-1);
       setTempInput("");
+      setMentionMatches([]);
       if (onClearAttachments && attachments && attachments.length > 0) {
         onClearAttachments();
       }
@@ -166,50 +283,53 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
   const handleSubmit = (input: string) => {
     if (!input.trim() || isDisabled) return;
 
+    // If a completion is selected, Enter applies it instead of submitting —
+    // unless applying wouldn't change the input (already complete), in which
+    // case fall through to submit.
+    if (completion && completion.items.length > 0) {
+      const item = completion.items[selectedIndex] ?? completion.items[0];
+      const applied = completion.apply(input, item);
+      if (applied.trimEnd() !== input.trimEnd()) {
+        setValue(applied);
+        setSelectedIndex(0);
+        return;
+      }
+    }
+
     // Reset history navigation (history is managed externally via initialHistory)
     setHistoryIndex(-1);
     setTempInput("");
 
-    if (isSlashMode && filteredCommands.length > 0) {
-      const selected = filteredCommands[selectedIndex];
-      const parts = input.split(" ");
-      if (parts.length === 1) {
-        onSubmit(selected.cmd);
-      } else {
-        onSubmit(input);
-      }
-      setValue("");
-      setSelectedIndex(0);
-      return;
-    }
-
     onSubmit(input);
     setValue("");
     setSelectedIndex(0);
+    setMentionMatches([]);
   };
 
   return (
     <Box flexDirection="column" marginTop={1}>
-      {/* Slash command suggestions (only when active) */}
-      {!isDisabled && isSlashMode && filteredCommands.length > 0 && (
+      {/* Completion suggestions (commands, subcommands, args, @files) */}
+      {hasCompletions && completion && (
         <Box flexDirection="column" marginBottom={1} borderStyle="single" borderColor="gray" paddingX={1}>
-          {filteredCommands.map((cmd, idx) => (
-            <Box key={cmd.cmd}>
+          {completion.items.map((item, idx) => (
+            <Box key={item.value}>
               <Text color={idx === selectedIndex ? "cyan" : "gray"}>
                 {idx === selectedIndex ? "► " : "  "}
               </Text>
               <Text color={idx === selectedIndex ? "white" : "gray"} bold={idx === selectedIndex}>
-                {cmd.cmd}
+                {item.label}
               </Text>
-              <Text color="gray" dimColor>
-                {" "}
-                — {cmd.desc}
-              </Text>
+              {item.desc && (
+                <Text color="gray" dimColor>
+                  {" "}
+                  — {item.desc}
+                </Text>
+              )}
             </Box>
           ))}
           <Box marginTop={1}>
             <Text dimColor italic>
-              ↑↓ navigate, Tab complete, Enter submit
+              ↑↓ navigate, Tab complete, Enter {completion.kind === "mention" ? "insert" : "select"} ({KIND_LABEL[completion.kind]})
             </Text>
           </Box>
         </Box>
@@ -267,8 +387,8 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
               onSubmit={handleSubmit}
               placeholder={
                 attachmentCount > 0
-                  ? "Type your message (with image) and press Enter..."
-                  : "Type your message... (/ for commands, Ctrl+V to paste image)"
+                  ? "Type message (with image), Enter to send, Ctrl+J newline"
+                  : "Type message... Ctrl+J newline, Enter send, / commands, @ files"
               }
             />
           </Box>

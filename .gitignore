@@ -7,6 +7,7 @@ dist/
 # Environment
 .env
 .molly/settings.json
+.molly/credentials.json
 
 # IDE
 *.tsbuildinfo
@@ -18,6 +19,16 @@ dist/
 # Runtime data
 data/memory/pool/
 data/sessions/
+data/bills/
+data/uploads/
+data/workflow-transcripts/
+
+# Skill runtime artifacts
+.molly/skills/*/__pycache__/
+.molly/skills/*/data/
+
+# RTK runtime
+.rtk/
 
 # Binaries
 molly@*

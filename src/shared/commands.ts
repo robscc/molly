@@ -75,6 +75,7 @@ export const SYSTEM_COMMANDS: SlashCommand[] = [
   { cmd: "/tool-mode", desc: "Toggle tool display (compact/detail)" },
   { cmd: "/skill", desc: "Manage skills (list, install, remove, enable, disable)", subcommands: SKILL_SUBCOMMANDS },
   { cmd: "/wiki", desc: "Wiki commands (search, ingest, index, list, stats)", subcommands: WIKI_SUBCOMMANDS },
+  { cmd: "/mcp", desc: "List MCP servers and connection status" },
   { cmd: "/paste", desc: "Paste image from clipboard" },
   { cmd: "/attach", desc: "Attach a local image file", subcommands: [{ name: "<path>", desc: "Path to image file" }] },
   { cmd: "/clear", desc: "Clear screen" },

@@ -1,6 +1,7 @@
 import type { WebSocketClient } from "../ws-client.js";
 import type { AttachedImage } from "../clipboard.js";
 import type { ToolDisplayMode } from "../types.js";
+import type { SlashCommand } from "../../shared/commands.js";
 import { authFetch } from "../auth.js";
 
 /** Action types that commands can dispatch (mirrors App.tsx Action union) */
@@ -102,4 +103,22 @@ export function formatFetchError(err: unknown): string {
   return msg.includes("Failed to fetch")
     ? "Server is not running. Please start the server with: npm run dev:server"
     : msg;
+}
+
+/**
+ * A self-contained, registrable command (see commands/registry.ts).
+ *
+ * New commands implement this and call `registerCommand(module)` instead of
+ * editing the switch in commands/index.ts and the static array in
+ * shared/commands.ts. The module carries its own autocomplete/help metadata.
+ */
+export interface CommandModule {
+  /** Primary command name without slash (e.g. "workflow"). */
+  name: string;
+  /** Optional aliases (e.g. ["wf"]). */
+  aliases?: string[];
+  /** Autocomplete + documentation metadata (single source of truth). */
+  meta: SlashCommand;
+  /** Execution entry point. */
+  handle(ctx: CommandContext): void | Promise<void>;
 }

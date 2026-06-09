@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/molly-config.json",
+  "description": "Example molly.config.json with toolEnv configuration",
+  "dataDir": "./data",
+  "pipeline": {
+    "hooks": {}
+  },
+  "memory": {
+    "summarizationModel": "aliyun/qwen3.6-plus",
+    "poolFlushThreshold": 50
+  },
+  "langfuse": {
+    "enabled": true
+  },
+  "skills": "all",
+  "tools": "claude_code",
+  "github": {
+    "token": ""
+  },
+  "toolEnv": {
+    "CUSTOM_API_KEY": "your-api-key-here",
+    "DATABASE_URL": "postgres://user:password@localhost:5432/mydb",
+    "REDIS_URL": "redis://localhost:6379",
+    "NODE_ENV": "production",
+    "LOG_LEVEL": "info",
+    "SERVICE_ENDPOINT": "https://api.example.com/v1"
+  }
+}

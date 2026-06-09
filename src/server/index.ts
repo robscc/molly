@@ -17,7 +17,36 @@ const PORT = parseInt(process.env.MOLLY_SERVER_PORT || "7890", 10);
 // Check for --stop flag to stop running server
 if (process.argv.includes("--stop")) {
   try {
-    const res = await fetch(`http://localhost:${PORT}/api/shutdown`, { method: "POST" });
+    // /api/shutdown requires a full-scope token (it's an authenticated POST).
+    // Discover one from the local credential store — the same file the server
+    // loaded — so the stop request is authorized.
+    let headers: Record<string, string> = {};
+    try {
+      const config = loadConfig();
+      const credentialsPath = join(config.dataDir, "..", ".molly", "credentials.json");
+      const { store } = CredentialStore.loadOrCreate(credentialsPath);
+      const now = Date.now();
+      const tok = store
+        .listTokens()
+        .find(
+          (t) =>
+            !t.revoked &&
+            t.scope === "full" &&
+            (!t.expiresAt || new Date(t.expiresAt).getTime() > now),
+        );
+      if (tok) {
+        headers = { Authorization: `Bearer ${tok.token}` };
+      } else {
+        console.warn("No valid full-scope token found; shutdown may be rejected.");
+      }
+    } catch {
+      // Couldn't load credentials — fall through and try unauthenticated
+      // (works only if auth is disabled).
+    }
+    const res = await fetch(`http://localhost:${PORT}/api/shutdown`, {
+      method: "POST",
+      headers,
+    });
     if (res.ok) {
       console.log("Server stopped.");
     } else {

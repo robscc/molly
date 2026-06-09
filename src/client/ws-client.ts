@@ -161,10 +161,31 @@ export class WebSocketClient {
     });
   }
 
+  resetSession(sessionId: string) {
+    this.send({
+      type: "reset_session",
+      sessionId,
+      clientId: this.clientId,
+    });
+  }
+
   setModel(model: string) {
     this.send({
       type: "set_model",
       model,
+    });
+  }
+
+  sendUserQuestionResponse(
+    requestId: string,
+    answers: Record<string, string>,
+    metadata?: Record<string, unknown>,
+  ) {
+    this.send({
+      type: "user_question_response",
+      requestId,
+      answers,
+      metadata,
     });
   }
 

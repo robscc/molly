@@ -200,4 +200,204 @@ describe("Config — Obsidian & WebSearch extension", () => {
     const config = loadConfig();
     expect(config.webSearch.apiToken).toBe("sk-settings-token");
   });
+
+  it("should load toolEnv from settings.json", async () => {
+    const settings = {
+      model: {
+        default: "qwen3.7-max[1M]",
+        available: ["qwen3.7-max[1M]"],
+        auth: { token: "test-token", baseUrl: "http://test", authHeader: "" },
+      },
+      dingtalk: { appKey: "dk", appSecret: "ds" },
+      toolEnv: {
+        CUSTOM_API_KEY: "custom-value",
+        DATABASE_URL: "postgres://localhost/test",
+      },
+    };
+
+    const mollyDir = join(testDir, ".molly");
+    mkdirSync(mollyDir, { recursive: true });
+    writeFileSync(join(mollyDir, "settings.json"), JSON.stringify(settings));
+
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    vi.resetModules();
+    const { loadConfig } = await import("../src/config.js");
+
+    const config = loadConfig();
+    expect(config.toolEnv).toBeDefined();
+    expect(config.toolEnv!.CUSTOM_API_KEY).toBe("custom-value");
+    expect(config.toolEnv!.DATABASE_URL).toBe("postgres://localhost/test");
+  });
+
+  it("should return undefined toolEnv when not configured", async () => {
+    const settings = {
+      model: {
+        default: "qwen3.7-max[1M]",
+        available: ["qwen3.7-max[1M]"],
+        auth: { token: "test-token", baseUrl: "http://test", authHeader: "" },
+      },
+      dingtalk: { appKey: "dk", appSecret: "ds" },
+    };
+
+    const mollyDir = join(testDir, ".molly");
+    mkdirSync(mollyDir, { recursive: true });
+    writeFileSync(join(mollyDir, "settings.json"), JSON.stringify(settings));
+
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    vi.resetModules();
+    const { loadConfig } = await import("../src/config.js");
+
+    const config = loadConfig();
+    expect(config.toolEnv).toBeUndefined();
+  });
+
+  it("should parse valid mcpServers (stdio + http) from settings.json", async () => {
+    const settings = {
+      model: {
+        default: "qwen3.7-max[1M]",
+        available: ["qwen3.7-max[1M]"],
+        auth: { token: "test-token", baseUrl: "http://test", authHeader: "" },
+      },
+      dingtalk: { appKey: "dk", appSecret: "ds" },
+      mcpServers: {
+        filesystem: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"],
+        },
+        remote: {
+          type: "http",
+          url: "https://example.com/mcp",
+          headers: { Authorization: "Bearer x" },
+        },
+      },
+    };
+
+    const mollyDir = join(testDir, ".molly");
+    mkdirSync(mollyDir, { recursive: true });
+    writeFileSync(join(mollyDir, "settings.json"), JSON.stringify(settings));
+
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    vi.resetModules();
+    const { loadConfig } = await import("../src/config.js");
+
+    const config = loadConfig();
+    expect(config.mcpServers).toBeDefined();
+    expect(Object.keys(config.mcpServers!)).toHaveLength(2);
+    expect(config.mcpServers!.filesystem).toMatchObject({ command: "npx" });
+    expect(config.mcpServers!.remote).toMatchObject({
+      type: "http",
+      url: "https://example.com/mcp",
+    });
+  });
+
+  it("should accept stdio config without explicit type (command only)", async () => {
+    const settings = {
+      model: {
+        default: "qwen3.7-max[1M]",
+        available: ["qwen3.7-max[1M]"],
+        auth: { token: "test-token", baseUrl: "http://test", authHeader: "" },
+      },
+      dingtalk: { appKey: "dk", appSecret: "ds" },
+      mcpServers: {
+        local: { command: "node", args: ["server.js"] },
+      },
+    };
+
+    const mollyDir = join(testDir, ".molly");
+    mkdirSync(mollyDir, { recursive: true });
+    writeFileSync(join(mollyDir, "settings.json"), JSON.stringify(settings));
+
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    vi.resetModules();
+    const { loadConfig } = await import("../src/config.js");
+
+    const config = loadConfig();
+    expect(config.mcpServers).toBeDefined();
+    expect(config.mcpServers!.local).toMatchObject({ command: "node" });
+  });
+
+  it("should skip invalid mcpServers entries", async () => {
+    const settings = {
+      model: {
+        default: "qwen3.7-max[1M]",
+        available: ["qwen3.7-max[1M]"],
+        auth: { token: "test-token", baseUrl: "http://test", authHeader: "" },
+      },
+      dingtalk: { appKey: "dk", appSecret: "ds" },
+      mcpServers: {
+        good: { command: "node", args: ["server.js"] },
+        httpNoUrl: { type: "http" }, // missing url
+        empty: {}, // neither command nor url
+        unknownType: { type: "websocket", url: "ws://x" }, // not http/sse, no command
+      },
+    };
+
+    const mollyDir = join(testDir, ".molly");
+    mkdirSync(mollyDir, { recursive: true });
+    writeFileSync(join(mollyDir, "settings.json"), JSON.stringify(settings));
+
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    vi.resetModules();
+    const { loadConfig } = await import("../src/config.js");
+
+    const config = loadConfig();
+    expect(config.mcpServers).toBeDefined();
+    expect(Object.keys(config.mcpServers!)).toEqual(["good"]);
+  });
+
+  it("should normalize streamableHttp type alias to http", async () => {
+    const settings = {
+      model: {
+        default: "qwen3.7-max[1M]",
+        available: ["qwen3.7-max[1M]"],
+        auth: { token: "test-token", baseUrl: "http://test", authHeader: "" },
+      },
+      dingtalk: { appKey: "dk", appSecret: "ds" },
+      mcpServers: {
+        dingdoc: {
+          type: "streamableHttp",
+          url: "https://example.com/mcp",
+          headers: { Authorization: "Bearer x" },
+        },
+        dashed: { type: "streamable-http", url: "https://example.com/2" },
+      },
+    };
+
+    const mollyDir = join(testDir, ".molly");
+    mkdirSync(mollyDir, { recursive: true });
+    writeFileSync(join(mollyDir, "settings.json"), JSON.stringify(settings));
+
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    vi.resetModules();
+    const { loadConfig } = await import("../src/config.js");
+
+    const config = loadConfig();
+    expect(config.mcpServers).toBeDefined();
+    expect(Object.keys(config.mcpServers!)).toHaveLength(2);
+    expect((config.mcpServers!.dingdoc as { type: string }).type).toBe("http");
+    expect((config.mcpServers!.dashed as { type: string }).type).toBe("http");
+  });
+
+  it("should return undefined mcpServers when not configured", async () => {
+    const settings = {
+      model: {
+        default: "qwen3.7-max[1M]",
+        available: ["qwen3.7-max[1M]"],
+        auth: { token: "test-token", baseUrl: "http://test", authHeader: "" },
+      },
+      dingtalk: { appKey: "dk", appSecret: "ds" },
+    };
+
+    const mollyDir = join(testDir, ".molly");
+    mkdirSync(mollyDir, { recursive: true });
+    writeFileSync(join(mollyDir, "settings.json"), JSON.stringify(settings));
+
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    vi.resetModules();
+    const { loadConfig } = await import("../src/config.js");
+
+    const config = loadConfig();
+    expect(config.mcpServers).toBeUndefined();
+  });
 });

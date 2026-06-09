@@ -16,6 +16,7 @@ import { runPipeline } from "./context/pipeline.js";
 import { withLangfuse } from "./observability/langfuse.js";
 import type { SendMessageFn } from "./tools/dingtalk-message.js";
 import { detectInjection, wrapUserInput } from "./security/prompt-injection.js";
+import { InputStream, userInput } from "./server/interaction/input-stream.js";
 import {
   createAICard,
   type AICardInstance,
@@ -155,7 +156,12 @@ async function handleRobotMessage(msg: DWClientDownStream) {
   });
 
   const wrappedUserPrompt = wrapUserInput(text);
-  const raw = query({ prompt: wrappedUserPrompt, options });
+  // Streaming-input mode (AsyncIterable, not a string) so the returned Query
+  // exposes control methods (interrupt/getContextUsage). One-shot: push + end.
+  const input = new InputStream();
+  input.push(userInput(wrappedUserPrompt));
+  input.end();
+  const raw = query({ prompt: input.stream(), options });
   const conversation = withLangfuse(raw, {
     sessionId,
     conversationId: data.conversationId,
@@ -263,8 +269,30 @@ async function handleRobotMessage(msg: DWClientDownStream) {
       }
 
       // Final result
-      if (message.type === "result" && message.subtype === "success") {
-        accumulatedText = message.result;
+      if (message.type === "result") {
+        const apiErrorStatus = (message as { api_error_status?: number | null }).api_error_status;
+        const isError = (message as { is_error?: boolean }).is_error;
+
+        if (message.subtype === "success" && !isError && !apiErrorStatus) {
+          // Genuine success. Only overwrite if the result carries text;
+          // otherwise keep whatever was accumulated from the stream.
+          if (message.result) {
+            accumulatedText = message.result;
+          }
+        } else {
+          // Failure can arrive either as an error subtype OR as a "success"
+          // subtype carrying is_error/api_error_status (e.g. the upstream API
+          // returned HTTP 400 but the SDK still emitted a success-shaped
+          // result). Surface it instead of finalizing an empty card.
+          const detail =
+            ("errors" in message && message.errors?.length
+              ? message.errors.join("; ")
+              : "") ||
+            (apiErrorStatus ? `HTTP ${apiErrorStatus}` : "") ||
+            ("result" in message && message.result ? (message.result as string) : "") ||
+            "未知错误（模型未返回内容）";
+          throw new Error(`模型请求失败 (${message.subtype}): ${detail}`);
+        }
       }
     }
 
@@ -272,14 +300,19 @@ async function handleRobotMessage(msg: DWClientDownStream) {
 
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 
+    // Guard against an empty response slipping through as a fake success.
+    // If the stream produced no text and no error was thrown, the request
+    // effectively failed silently — surface that instead of an empty card.
+    if (!accumulatedText.trim()) {
+      throw new Error("模型未返回任何内容（可能上游请求失败）");
+    }
+
     if (card) {
       const statusLine = `✅ 完成 | 耗时 ${elapsed}s`;
       await card.finalize(accumulatedText, { statusLine });
       console.log(`[AICard] Finalized: ${card.outTrackId}`);
     } else {
-      if (accumulatedText) {
-        await replyViaDingTalk(data.sessionWebhook, accumulatedText, "markdown");
-      }
+      await replyViaDingTalk(data.sessionWebhook, accumulatedText, "markdown");
     }
 
     // Remove emoji
@@ -296,23 +329,36 @@ async function handleRobotMessage(msg: DWClientDownStream) {
     console.error("[handleRobotMessage] Error:", err);
 
     const errorMsg = err instanceof Error ? err.message : String(err);
+    const errorText = `❌ 处理出错: ${errorMsg}`;
 
+    // Surface the error to the user. The card API can itself fail (e.g. if the
+    // card already entered a failed state), so always fall back to the webhook
+    // so the error is never silently swallowed.
+    let delivered = false;
     if (card) {
-      await card.finalize(`❌ 处理出错: ${errorMsg}`);
-    } else {
-      await replyViaDingTalk(
-        data.sessionWebhook,
-        `❌ 处理出错: ${errorMsg}`,
-      );
+      try {
+        await card.finalize(errorText);
+        delivered = true;
+      } catch (cardErr) {
+        console.error("[handleRobotMessage] Card finalize failed:", cardErr);
+      }
+    }
+    if (!delivered) {
+      await replyViaDingTalk(data.sessionWebhook, errorText);
     }
 
-    await removeThinkingEmoji(
-      config.dingtalkAppKey,
-      config.dingtalkAppSecret,
-      robotCode,
-      data.msgId,
-      data.conversationId,
-    );
+    // Always clear the thinking emoji, even if reply delivery above threw.
+    try {
+      await removeThinkingEmoji(
+        config.dingtalkAppKey,
+        config.dingtalkAppSecret,
+        robotCode,
+        data.msgId,
+        data.conversationId,
+      );
+    } catch (emojiErr) {
+      console.error("[handleRobotMessage] Failed to remove emoji:", emojiErr);
+    }
   }
 }
 

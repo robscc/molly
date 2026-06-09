@@ -4,6 +4,7 @@ import { registerSessionRoutes } from "./sessions.js";
 import { registerMemoryRoutes } from "./memory.js";
 import { registerSkillRoutes } from "./skills.js";
 import { registerWikiRoutes } from "./wiki.js";
+import { registerMcpRoutes } from "./mcp.js";
 import { registerAuthRoutes } from "./auth.js";
 import { registerDashboardRoutes } from "./dashboard.js";
 import type { CredentialStore } from "../auth/credential-store.js";
@@ -24,6 +25,7 @@ export function routes(app: Hono, state: AppState, credentialStore: CredentialSt
   registerMemoryRoutes(app);
   registerSkillRoutes(app);
   registerWikiRoutes(app);
+  registerMcpRoutes(app);
   registerAuthRoutes(app, credentialStore, tokenWatcher);
   registerDashboardRoutes(app, state);
 }

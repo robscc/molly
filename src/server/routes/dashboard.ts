@@ -13,6 +13,9 @@ import { analyzeContext } from "../../context/analyzer.js";
 import { WikiIndexer } from "../../wiki/indexer.js";
 import { getRetrievalStats } from "../../wiki/retrieval-stats.js";
 import { getUsageHistory, getGlobalUsageStats } from "../usage-history.js";
+import { buildMcpView } from "./mcp.js";
+import { getWorkflowHistory, getWorkflowStats } from "../../features/workflow/server/history.js";
+import { workflowRegistry } from "../features/registry.js";
 
 interface AppState {
   currentModel: string;
@@ -59,12 +62,26 @@ export function registerDashboardRoutes(app: Hono, state: AppState) {
           Promise.resolve(getGlobalUsageStats()),
         ]);
 
+      const current = workflowRegistry.get(sessionId);
+      // Owner-level (full scope) users see ALL active workflows globally, not
+      // just their own session's. Other scopes see only their own.
+      const auth = (c as unknown as { get: (k: string) => { scope?: string } | undefined }).get("auth");
+      const isOwner = auth?.scope === "full";
+      const workflow = {
+        current: current && current.isActive() ? current.snapshot() : null,
+        history: getWorkflowHistory(sessionId, 10),
+        stats: getWorkflowStats(sessionId),
+        ...(isOwner ? { global: workflowRegistry.listActive() } : {}),
+      };
+
       return c.json({
         context: contextData,
         wiki: wikiData,
         retrieval: retrievalStats,
         usageHistory,
         globalStats,
+        workflow,
+        mcp: buildMcpView(sessionId),
         timestamp: Date.now(),
       });
     } catch (err) {

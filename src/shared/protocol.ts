@@ -1,11 +1,28 @@
 // Client → Server messages
+import type {
+  WorkflowPlan,
+  WorkflowStep,
+  PlanDecision,
+} from "../features/workflow/protocol.js";
+
 export type ClientMessage =
   | { type: "join"; sessionId: string; clientId: string }
   | { type: "leave"; sessionId: string; clientId: string }
   | { type: "message"; sessionId: string; clientId: string; content: string; model?: string }
   | { type: "interrupt"; sessionId: string; clientId: string }
+  | { type: "reset_session"; sessionId: string; clientId: string }
   | { type: "set_model"; model: string }
-  | { type: "permission_response"; requestId: string; decision: "allow" | "deny" | "always" };
+  | { type: "permission_response"; requestId: string; decision: "allow" | "deny" | "always" }
+  | { type: "user_question_response"; requestId: string; answers: Record<string, string>; metadata?: Record<string, unknown> }
+  // ── Workflow feature (flat for now; P2 moves behind an envelope) ──
+  | { type: "workflow_start"; sessionId: string; clientId: string; task: string }
+  | { type: "workflow_plan_response"; workflowId: string; decision: PlanDecision; feedback?: string }
+  | { type: "workflow_pause"; workflowId: string }
+  | { type: "workflow_resume"; workflowId: string }
+  | { type: "workflow_interrupt"; workflowId: string }
+  | { type: "workflow_step_control"; workflowId: string; stepId: string; action: "stop" | "background" }
+  | { type: "workflow_inspect_step"; workflowId: string; stepId: string }
+  | { type: "workflow_status"; workflowId?: string };
 
 // Deep Research event types
 export type ResearchPhaseName = "plan" | "research" | "synthesize" | "verify" | "persist";
@@ -27,6 +44,28 @@ export interface ResearchFinding {
   snippet?: string;
 }
 
+// AskUserQuestion types
+export interface QuestionOption {
+  label: string;
+  description: string;
+  preview?: string;
+}
+
+export interface Question {
+  question: string;
+  header: string;
+  options: QuestionOption[];
+  multiSelect: boolean;
+  selected?: boolean;
+}
+
+export interface UserQuestionRequest {
+  requestId: string;
+  questions: Question[];
+  toolUseId: string;
+  metadata?: Record<string, unknown>;
+}
+
 // Server → Client messages
 export type ServerMessage =
   | { type: "stream_delta"; sessionId: string; content: string }
@@ -38,8 +77,9 @@ export type ServerMessage =
   | { type: "user_message"; sessionId: string; content: string; clientId: string }
   | { type: "lock_acquired"; sessionId: string; clientId: string }
   | { type: "lock_released"; sessionId: string }
+  | { type: "session_reset"; sessionId: string; conversationId: string }
   | { type: "permission_request"; requestId: string; toolName: string; toolInput: Record<string, unknown> }
-  | { type: "usage"; sessionId: string; inputTokens: number; outputTokens: number; cost: number }
+  | { type: "usage"; sessionId: string; inputTokens: number; outputTokens: number; cacheCreationTokens: number; cacheReadTokens: number; cost: number; partial?: boolean }
   | { type: "error"; message: string }
   | { type: "kicked"; reason: "token_expired" | "token_revoked" | "manual"; message: string }
   | { type: "welcome"; clientId: string; serverVersion: string }
@@ -47,10 +87,24 @@ export type ServerMessage =
   | { type: "config_update"; currentModel: string; availableModels: string[] }
   | { type: "session_history"; sessionId: string; messages: HistoryMessage[] }
   | { type: "research_phase"; sessionId: string; phase: ResearchPhase }
-  | { type: "research_finding"; sessionId: string; finding: ResearchFinding };
+  | { type: "research_finding"; sessionId: string; finding: ResearchFinding }
+  | { type: "ask_user_question"; sessionId: string; request: UserQuestionRequest }
+  // ── Workflow feature (flat for now; P2 moves behind an envelope) ──
+  | { type: "workflow_plan"; sessionId: string; plan: WorkflowPlan }
+  | { type: "workflow_step"; sessionId: string; workflowId: string; step: WorkflowStep }
+  | { type: "workflow_step_output"; sessionId: string; workflowId: string; stepId: string; delta: string }
+  | { type: "workflow_step_transcript"; sessionId: string; workflowId: string; stepId: string; messages: TranscriptEntry[] }
+  | { type: "workflow_done"; sessionId: string; workflowId: string; summary: string };
 
 export interface HistoryMessage {
   role: "user" | "assistant";
+  content: string;
+  timestamp: number;
+}
+
+/** A subagent transcript entry (role can be system/tool/etc., not just user/assistant). */
+export interface TranscriptEntry {
+  role: string;
   content: string;
   timestamp: number;
 }

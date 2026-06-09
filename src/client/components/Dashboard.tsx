@@ -50,6 +50,8 @@ interface DashboardData {
     timestamp: number;
     inputTokens: number;
     outputTokens: number;
+    cacheCreationTokens: number;
+    cacheReadTokens: number;
     cost: number;
     model: string;
   }>;
@@ -57,8 +59,62 @@ interface DashboardData {
     totalQueries: number;
     totalInputTokens: number;
     totalOutputTokens: number;
+    totalCacheCreationTokens: number;
+    totalCacheReadTokens: number;
     totalCost: number;
     sessionCount: number;
+  };
+  workflow?: {
+    current: {
+      workflowId: string;
+      task: string;
+      phase: string;
+      steps: Array<{
+        id: string;
+        title: string;
+        status: string;
+        subagentType?: string;
+        metrics?: { totalTokens: number; toolUses: number; durationMs: number; lastToolName?: string };
+      }>;
+    } | null;
+    history: Array<{
+      workflowId: string;
+      task: string;
+      outcome: string;
+      modifiedDuringApproval: boolean;
+      stepCount: number;
+      totalTokens: number;
+      durationMs: number;
+      timestamp: number;
+    }>;
+    stats: {
+      total: number;
+      completed: number;
+      completionRate: number;
+      redirectRate: number;
+      avgDurationMs: number;
+      avgSteps: number;
+    };
+    /** All active workflows across sessions — only present for owner (full scope) callers. */
+    global?: Array<{
+      sessionId: string;
+      workflowId: string;
+      task: string;
+      phase: string;
+      steps: Array<{ id: string; title: string; status: string; subagentType?: string }>;
+    }>;
+  };
+  mcp?: {
+    servers: Array<{
+      name: string;
+      source: "builtin" | "user";
+      transport: "stdio" | "http" | "sse" | "sdk";
+      target?: string;
+      status?: string;
+      toolCount?: number;
+    }>;
+    hasLiveStatus: boolean;
+    timestamp: number | null;
   };
   timestamp: number;
 }
@@ -67,6 +123,8 @@ const TABS = [
   { id: "usage", label: "Token Usage", icon: "📊" },
   { id: "context", label: "Context", icon: "🧠" },
   { id: "wiki", label: "Wiki", icon: "📚" },
+  { id: "workflow", label: "Workflow", icon: "🧭" },
+  { id: "mcp", label: "MCP", icon: "🔌" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -149,6 +207,8 @@ export function Dashboard({ sessionId, sessionAlias, currentModel, onClose }: Da
     if (input === "1") setActiveTab("usage");
     if (input === "2") setActiveTab("context");
     if (input === "3") setActiveTab("wiki");
+    if (input === "4") setActiveTab("workflow");
+    if (input === "5") setActiveTab("mcp");
     if (input === "r") fetchData();
   });
 
@@ -219,6 +279,8 @@ export function Dashboard({ sessionId, sessionAlias, currentModel, onClose }: Da
         {data && activeTab === "usage" && <UsageTab data={data} />}
         {data && activeTab === "context" && <ContextTab data={data} />}
         {data && activeTab === "wiki" && <WikiTab data={data} />}
+        {data && activeTab === "workflow" && <WorkflowTab data={data} />}
+        {data && activeTab === "mcp" && <McpTab data={data} />}
       </Box>
 
       {/* Footer */}
@@ -262,6 +324,13 @@ function UsageTab({ data }: { data: DashboardData }) {
               <Text color="gray" dimColor> → out: </Text>
               <Text color="blue">{fmt(globalStats.totalOutputTokens)}</Text>
               <Text color="gray" dimColor>)</Text>
+            </Box>
+            <Box>
+              <Text color="gray" dimColor>Cache tokens:    </Text>
+              <Text color="cyan">{fmt(globalStats.totalCacheReadTokens)}</Text>
+              <Text color="gray" dimColor>↓ read / </Text>
+              <Text color="magenta">{fmt(globalStats.totalCacheCreationTokens)}</Text>
+              <Text color="gray" dimColor>↑ write</Text>
             </Box>
             <Box>
               <Text color="gray" dimColor>Total cost:      </Text>
@@ -552,6 +621,203 @@ function RetrievalStats({ retrieval }: { retrieval: DashboardData["retrieval"] }
             </Box>
           </Box>
         )}
+      </Box>
+    </Box>
+  );
+}
+
+/** Format ms duration compactly. */
+function fmtDur(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  return `${(ms / 60_000).toFixed(1)}m`;
+}
+
+function WorkflowTab({ data }: { data: DashboardData }) {
+  const wf = data.workflow;
+  if (!wf) {
+    return <Text color="gray">No workflow data.</Text>;
+  }
+  const { current, history, stats } = wf;
+  const global = wf.global;
+
+  return (
+    <Box flexDirection="column">
+      {/* Current workflow */}
+      <Box borderStyle="single" borderColor="blue" paddingX={1} flexDirection="column">
+        <Text color="white" bold>Current Workflow</Text>
+        {current ? (
+          <Box flexDirection="column" marginTop={1}>
+            <Text color="cyan">{current.task}</Text>
+            <Text dimColor>phase: {current.phase} · {current.steps.length} steps</Text>
+            <Box flexDirection="column" marginTop={1}>
+              {current.steps.map((s) => (
+                <Text key={s.id} color={s.status === "completed" ? "green" : s.status === "running" ? "yellow" : s.status === "failed" || s.status === "killed" ? "red" : "gray"}>
+                  {"  "}{s.id}{s.subagentType ? ` [${s.subagentType}]` : ""} — {s.status}
+                  {s.metrics ? <Text dimColor> ({fmt(s.metrics.totalTokens)} tok{s.metrics.lastToolName ? `, ▸${s.metrics.lastToolName}` : ""})</Text> : null}
+                </Text>
+              ))}
+            </Box>
+          </Box>
+        ) : (
+          <Text color="gray" dimColor>None active. Start one with /workflow &lt;task&gt;.</Text>
+        )}
+      </Box>
+
+      {/* Global active workflows (owner-only) */}
+      {global && (
+        <Box borderStyle="single" borderColor="magenta" paddingX={1} marginTop={1} flexDirection="column">
+          <Text color="magenta" bold>All Active Workflows (owner view) · {global.length}</Text>
+          {global.length === 0 ? (
+            <Text color="gray" dimColor>No active workflows in any session.</Text>
+          ) : (
+            <Box flexDirection="column" marginTop={1}>
+              {global.map((w) => {
+                const done = w.steps.filter((s) => s.status === "completed").length;
+                const running = w.steps.filter((s) => s.status === "running").length;
+                return (
+                  <Box key={w.workflowId} flexDirection="column" marginBottom={1}>
+                    <Text color="cyan">{w.task.slice(0, 70)}</Text>
+                    <Text dimColor>
+                      {"  "}session {w.sessionId.slice(0, 8)} · phase {w.phase} · {w.steps.length} steps
+                      {" "}({done} done{running ? `, ${running} running` : ""})
+                    </Text>
+                  </Box>
+                );
+              })}
+            </Box>
+          )}
+        </Box>
+      )}
+
+      {/* Aggregate stats */}
+      <Box borderStyle="single" borderColor="gray" paddingX={1} marginTop={1} flexDirection="column">
+        <Text color="white" bold>History Stats</Text>
+        <Box marginTop={1} flexDirection="column">
+          <Text><Text color="gray">Total runs:    </Text>{stats.total}</Text>
+          <Text><Text color="gray">Completion:    </Text><Text color="green">{(stats.completionRate * 100).toFixed(0)}%</Text> ({stats.completed}/{stats.total})</Text>
+          <Text><Text color="gray">Redirect rate: </Text><Text color="yellow">{(stats.redirectRate * 100).toFixed(0)}%</Text> (plans modified at approval)</Text>
+          <Text><Text color="gray">Avg duration:  </Text>{fmtDur(stats.avgDurationMs)}</Text>
+          <Text><Text color="gray">Avg steps:     </Text>{stats.avgSteps.toFixed(1)}</Text>
+        </Box>
+      </Box>
+
+      {/* Recent runs */}
+      {history.length > 0 && (
+        <Box borderStyle="single" borderColor="gray" paddingX={1} marginTop={1} flexDirection="column">
+          <Text color="white" bold>Recent Runs</Text>
+          <Box marginTop={1} flexDirection="column">
+            {history.slice().reverse().map((h) => (
+              <Text key={h.workflowId} color="gray">
+                {h.outcome === "completed" ? "✅" : h.outcome === "failed" ? "❌" : h.outcome === "stopped" ? "⏹" : "⤼"}{" "}
+                <Text color="white">{h.task.slice(0, 40)}</Text>
+                <Text dimColor> · {h.stepCount} steps · {fmt(h.totalTokens)} tok · {fmtDur(h.durationMs)} · {fmtTime(h.timestamp)}</Text>
+              </Text>
+            ))}
+          </Box>
+        </Box>
+      )}
+
+      {/* Context health (reuse from context analyzer) */}
+      <Box borderStyle="single" borderColor="gray" paddingX={1} marginTop={1} flexDirection="column">
+        <Text color="white" bold>Context Health</Text>
+        <Box marginTop={1}>
+          <Text color="gray">Window usage: </Text>
+          <Bar value={data.context.usagePercent} max={100} width={20} color={data.context.usagePercent > 80 ? "red" : "cyan"} />
+          <Text> {data.context.usagePercent.toFixed(0)}%</Text>
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
+// ─── Tab 5: MCP Servers ────────────────────────────────────────────────────────
+
+/** Color for an MCP connection state. */
+function mcpStatusColor(status?: string): string {
+  if (status === "connected") return "green";
+  if (status === "failed" || status === "needs-auth") return "red";
+  if (status === undefined) return "gray";
+  return "yellow"; // pending / disabled / other
+}
+
+/** Glyph for an MCP connection state. */
+function mcpStatusIcon(status?: string): string {
+  if (status === "connected") return "●";
+  if (status === "failed" || status === "needs-auth") return "✗";
+  if (status === undefined) return "·";
+  return "○";
+}
+
+function McpTab({ data }: { data: DashboardData }) {
+  const mcp = data.mcp;
+
+  if (!mcp || mcp.servers.length === 0) {
+    return (
+      <Box flexDirection="column">
+        <Box borderStyle="single" borderColor="gray" paddingX={1}>
+          <Box flexDirection="column">
+            <Text color="gray" bold>🔌 MCP Servers</Text>
+            <Box marginTop={1}>
+              <Text dimColor>
+                No MCP servers configured. Add servers under "mcpServers" in .molly/settings.json.
+              </Text>
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+    );
+  }
+
+  const connected = mcp.servers.filter((s) => s.status === "connected").length;
+  const totalTools = mcp.servers.reduce((sum, s) => sum + (s.toolCount ?? 0), 0);
+  const maxNameLen = Math.max(...mcp.servers.map((s) => s.name.length), 4);
+
+  return (
+    <Box flexDirection="column">
+      {/* Overview */}
+      <Box borderStyle="single" borderColor="cyan" paddingX={1}>
+        <Box flexDirection="column" flexGrow={1}>
+          <Text color="cyan" bold>MCP Overview</Text>
+          <Box marginTop={1} flexDirection="column">
+            <Box>
+              <Text color="gray" dimColor>Servers: </Text>
+              <Text color="white" bold>{mcp.servers.length}</Text>
+              <Text color="gray" dimColor> ({connected} connected)</Text>
+            </Box>
+            <Box>
+              <Text color="gray" dimColor>Tools:   </Text>
+              <Text color="cyan">{totalTools}</Text>
+            </Box>
+            {!mcp.hasLiveStatus && (
+              <Box>
+                <Text dimColor italic>Status appears after the first query in this session.</Text>
+              </Box>
+            )}
+          </Box>
+        </Box>
+      </Box>
+
+      {/* Server list */}
+      <Box borderStyle="single" borderColor="gray" paddingX={1} marginTop={1}>
+        <Box flexDirection="column" flexGrow={1}>
+          <Text color="white" bold>Servers</Text>
+          <Box flexDirection="column" marginTop={1}>
+            {mcp.servers.map((s) => (
+              <Box key={s.name} flexDirection="column">
+                <Box>
+                  <Text color={mcpStatusColor(s.status)}>{mcpStatusIcon(s.status)} </Text>
+                  <Text color="white">{s.name.padEnd(maxNameLen)} </Text>
+                  <Text color="gray" dimColor>{s.source === "builtin" ? "[builtin] " : "[user]    "}</Text>
+                  <Text color="cyan">{s.transport.padEnd(5)}</Text>
+                  {s.status ? <Text color={mcpStatusColor(s.status)}> {s.status}</Text> : null}
+                  {typeof s.toolCount === "number" ? <Text dimColor> · {s.toolCount} tool(s)</Text> : null}
+                </Box>
+                {s.target ? <Text color="gray" dimColor>{"    "}{s.target}</Text> : null}
+              </Box>
+            ))}
+          </Box>
+        </Box>
       </Box>
     </Box>
   );

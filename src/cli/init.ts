@@ -46,7 +46,9 @@ const TEMPLATE_SETTINGS = {
     wikiDir: "Molly/Wiki",
     rawDir: "Molly/Raw",
     syncMemory: false
-  }
+  },
+  toolEnv: {},
+  mcpServers: {}
 };
 
 const rl = createInterface({

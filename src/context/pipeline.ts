@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { Config } from "../config.js";
 import type { SendMessageFn } from "../tools/dingtalk-message.js";
+import type { ServerMessage } from "../shared/protocol.js";
 import type { ContextState, ContextHook, PipelineConfig } from "./types.js";
 
 import defaultBaseConfig from "./hooks/base-config.js";
@@ -46,8 +47,10 @@ export async function runPipeline(params: {
   config: Config;
   conversationId: string;
   sendFn: SendMessageFn;
+  onServerMessage?: (message: ServerMessage) => void;
   modelOverride?: string;
   prompt?: string;
+  workflowPhase?: "executing";
 }): Promise<{ options: Options; sessionId: string }> {
   const pipelineConfig = await loadPipelineConfig();
 
@@ -55,8 +58,10 @@ export async function runPipeline(params: {
     config: params.config,
     conversationId: params.conversationId,
     sendFn: params.sendFn,
+    onServerMessage: params.onServerMessage,
     modelOverride: params.modelOverride,
     prompt: params.prompt,
+    workflowPhase: params.workflowPhase,
     agentName: "",
     agentPrompt: "",
     publicMemory: "",

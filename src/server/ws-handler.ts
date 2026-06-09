@@ -2,6 +2,8 @@ import { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
 import { sessionManager } from "./session-manager.js";
 import { queryExecutor } from "./query-executor.js";
+import { respondToQuestion } from "./ask-user-manager.js";
+import { workflowRegistry } from "./features/registry.js";
 import type { ClientMessage, ServerMessage } from "../shared/protocol.js";
 
 interface AppState {
@@ -286,6 +288,44 @@ async function handleMessage(
       break;
     }
 
+    case "reset_session": {
+      // Start a fresh SDK session for this conversation so the next query does
+      // NOT resume the old transcript. Fixes the case where a poisoned turn
+      // (e.g. an image block from a prior Read) makes every subsequent request
+      // fail — clearing the client view alone can't recover it.
+      const sessionId = connection.sessionId;
+      if (!sessionId) {
+        sendToClient(connection, { type: "error", message: "Not joined to a session" });
+        return;
+      }
+      if (sessionManager.isLocked(sessionId)) {
+        sendToClient(connection, {
+          type: "error",
+          message: "Cannot reset while a query is in progress. Interrupt it first.",
+        });
+        return;
+      }
+      const current = sessionManager.getSession(sessionId);
+      const conversationId = current?.conversationId;
+      if (!conversationId) {
+        sendToClient(connection, { type: "error", message: "Session not found" });
+        return;
+      }
+
+      const newSessionId = await sessionManager.resetSession(conversationId);
+      // Re-point this connection (and re-join) at the fresh session id.
+      sessionManager.leaveSession(sessionId, connection.clientId);
+      connection.sessionId = newSessionId;
+      sessionManager.joinSession(newSessionId, connection.clientId);
+
+      sendToClient(connection, {
+        type: "session_reset",
+        sessionId: newSessionId,
+        conversationId,
+      });
+      break;
+    }
+
     case "set_model": {
       const { model } = message;
       if (!state.availableModels.includes(model)) {
@@ -310,6 +350,105 @@ async function handleMessage(
 
     case "permission_response": {
       // TODO: Implement permission system
+      break;
+    }
+
+    case "user_question_response": {
+      const { requestId, answers, metadata } = message;
+      const success = respondToQuestion(requestId, answers, metadata);
+      if (!success) {
+        sendToClient(connection, {
+          type: "error",
+          message: `Question request not found or already answered: ${requestId}`,
+        });
+      }
+      break;
+    }
+
+    // ── Workflow feature (flat routing for now; P2 = envelope) ──
+    case "workflow_start": {
+      const { sessionId, task } = message;
+      if (!connection.sessionId || connection.sessionId !== sessionId) {
+        sendToClient(connection, { type: "error", message: "Not joined to this session" });
+        return;
+      }
+      const session = sessionManager.getSession(sessionId);
+      if (!session) {
+        sendToClient(connection, { type: "error", message: "Session not found" });
+        return;
+      }
+      const feature = workflowRegistry.getOrCreate(sessionId);
+      if (feature.isActive()) {
+        sendToClient(connection, {
+          type: "system",
+          sessionId,
+          content: "已有一个进行中的工作流。请先 /workflow stop 或等待其完成。",
+        });
+        return;
+      }
+      const ctx = {
+        sessionId,
+        conversationId: session.conversationId,
+        broadcast: (msg: ServerMessage) => broadcastToSession(sessionId, msg),
+      };
+      // Fire-and-forget: the run drives itself and broadcasts progress.
+      feature.start(task, ctx).catch((err) => {
+        broadcastToSession(sessionId, {
+          type: "error",
+          message: `工作流启动失败: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      });
+      break;
+    }
+
+    case "workflow_plan_response": {
+      const { workflowId, decision, feedback } = message;
+      const sessionId = connection.sessionId;
+      const feature = sessionId ? workflowRegistry.get(sessionId) : undefined;
+      const ok = feature?.respondToPlan(workflowId, decision, feedback) ?? false;
+      if (!ok) {
+        sendToClient(connection, {
+          type: "error",
+          message: `No pending plan for workflow ${workflowId}`,
+        });
+      }
+      break;
+    }
+
+    case "workflow_pause":
+    case "workflow_resume":
+    case "workflow_interrupt": {
+      const sessionId = connection.sessionId;
+      const feature = sessionId ? workflowRegistry.get(sessionId) : undefined;
+      if (!feature) {
+        sendToClient(connection, { type: "error", message: "No active workflow" });
+        return;
+      }
+      if (message.type === "workflow_pause") await feature.pause();
+      else if (message.type === "workflow_resume") await feature.resume();
+      else await feature.stop();
+      break;
+    }
+
+    case "workflow_step_control": {
+      const sessionId = connection.sessionId;
+      const feature = sessionId ? workflowRegistry.get(sessionId) : undefined;
+      if (feature && message.action === "stop") {
+        await feature.stopStep(message.stepId);
+      }
+      // "background" action lands in a later task.
+      break;
+    }
+
+    case "workflow_inspect_step": {
+      const sessionId = connection.sessionId;
+      const feature = sessionId ? workflowRegistry.get(sessionId) : undefined;
+      if (feature) await feature.inspectStep(message.stepId);
+      break;
+    }
+
+    case "workflow_status": {
+      // Status snapshot lands in a later refinement; no-op acknowledge for now.
       break;
     }
   }

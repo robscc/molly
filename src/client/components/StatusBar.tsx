@@ -7,8 +7,17 @@ interface StatusBarProps {
   isSpectator: boolean;
   inputTokens: number;
   outputTokens: number;
+  cacheCreationTokens: number;
+  cacheReadTokens: number;
   totalCost: number;
   connectionStatus?: ConnectionStatus;
+}
+
+/** Compact token count (e.g. 1.2k, 3.4M). */
+function fmtTok(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
 }
 
 function getStatusIndicator(status?: ConnectionStatus): { symbol: string; color: string; text: string } {
@@ -32,8 +41,9 @@ function getStatusIndicator(status?: ConnectionStatus): { symbol: string; color:
   }
 }
 
-export function StatusBar({ model, isSpectator, inputTokens, outputTokens, totalCost, connectionStatus }: StatusBarProps) {
+export function StatusBar({ model, isSpectator, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, totalCost, connectionStatus }: StatusBarProps) {
   const status = getStatusIndicator(connectionStatus);
+  const hasCache = cacheReadTokens > 0 || cacheCreationTokens > 0;
 
   return (
     <Box flexDirection="column" borderStyle="single" borderColor="gray" paddingX={1}>
@@ -56,9 +66,17 @@ export function StatusBar({ model, isSpectator, inputTokens, outputTokens, total
           )}
         </Box>
         <Box>
-          <Text color="green">
-            Tokens: {inputTokens} → {outputTokens}
-          </Text>
+          <Text color="green">In {fmtTok(inputTokens)}</Text>
+          <Text color="gray"> → </Text>
+          <Text color="blue">Out {fmtTok(outputTokens)}</Text>
+          {hasCache && (
+            <Text>
+              <Text color="gray"> │ </Text>
+              <Text color="cyan">Cache {fmtTok(cacheReadTokens)}↓</Text>
+              <Text color="gray">/</Text>
+              <Text color="magenta">{fmtTok(cacheCreationTokens)}↑</Text>
+            </Text>
+          )}
           <Text color="yellow"> | ${totalCost.toFixed(4)}</Text>
           <Text color="gray"> │ </Text>
           <Text color="gray" dimColor>Ctrl+P dashboard</Text>

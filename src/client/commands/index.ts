@@ -1,6 +1,7 @@
 import { isSkillCommand } from "../../shared/commands.js";
 import type { CommandContext } from "./types.js";
 import { sysMessage, userMessage } from "./types.js";
+import { dispatchCommand } from "./registry.js";
 import {
   handleModel, handleSessions, handleMemory, handleContext,
   handleCompact, handleClear, handleHelp, handleToolMode,
@@ -8,15 +9,25 @@ import {
 } from "./system.js";
 import { handleSkill } from "./skill.js";
 import { handleWiki } from "./wiki.js";
+import { handleMcp } from "./mcp.js";
 import { handlePaste, handleAttach } from "./image.js";
 
 /**
  * Route a slash command to its handler.
  * Called from App.tsx's handleSubmit when input starts with "/".
+ *
+ * Resolution order:
+ *   1. Registered CommandModule (registry.ts) — new/feature commands.
+ *   2. Legacy built-in switch below — existing commands.
+ *   3. Skill command passthrough / unknown.
  */
 export function handleCommand(ctx: CommandContext): void {
-  const { command, args, dispatch, wsClient, state, input } = ctx;
+  const { command, dispatch, wsClient, state, input } = ctx;
 
+  // 1. Registry-first: feature commands (e.g. /workflow) register here.
+  if (dispatchCommand(ctx)) return;
+
+  // 2. Legacy built-in commands.
   switch (command) {
     case "model":       return handleModel(ctx);
     case "sessions":    return handleSessions(ctx);
@@ -31,10 +42,11 @@ export function handleCommand(ctx: CommandContext): void {
     case "exit":        return handleExit();
     case "skill":       return handleSkill(ctx);
     case "wiki":        return handleWiki(ctx);
+    case "mcp":         return handleMcp(ctx);
     case "paste":       return handlePaste(ctx);
     case "attach":      return handleAttach(ctx);
 
-    // Skill commands (e.g., /deep) — pass through to server
+    // 3. Skill commands (e.g., /deep) — pass through to server
     case "deep":
     default:
       if (isSkillCommand(input)) {

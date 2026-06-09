@@ -59,4 +59,17 @@ export class SessionMapper {
     await this.save();
     return true;
   }
+
+  /**
+   * Assign a fresh sessionId to an existing conversation, returning the new id.
+   * Used by "clear/reset" so the next query starts a brand-new SDK session
+   * instead of resuming the old (possibly poisoned) transcript.
+   */
+  async rotate(conversationId: string): Promise<string> {
+    const mapping = await this.load();
+    const sessionId = randomUUID();
+    mapping[conversationId] = sessionId;
+    await this.save();
+    return sessionId;
+  }
 }

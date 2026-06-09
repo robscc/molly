@@ -9,7 +9,13 @@ import { StatusBar } from "./components/StatusBar.js";
 import { ThinkingIndicator } from "./components/ThinkingIndicator.js";
 import { ResearchProgress } from "./components/ResearchProgress.js";
 import { Dashboard } from "./components/Dashboard.js";
+import { AskUserQuestion } from "./components/AskUserQuestion.js";
+import { PlanReview } from "../features/workflow/client/PlanReview.js";
+import { WorkflowProgress } from "../features/workflow/client/WorkflowProgress.js";
+import { registerWorkflowFeature } from "../features/workflow/index.js";
 import type { Message, ToolDisplayMode } from "./types.js";
+import type { UserQuestionRequest } from "../shared/protocol.js";
+import type { WorkflowPlan, WorkflowStep } from "../features/workflow/protocol.js";
 import {
   readClipboardImage,
   ensureUploadsDir,
@@ -18,6 +24,9 @@ import {
 } from "./clipboard.js";
 import { handleCommand } from "./commands/index.js";
 import { useServerMessages } from "./hooks/useServerMessages.js";
+
+// Register feature commands (idempotent) at module load.
+registerWorkflowFeature();
 
 interface SubtopicProgress {
   subtopic: string;
@@ -43,11 +52,19 @@ interface State {
   isSpectator: boolean;
   inputTokens: number;
   outputTokens: number;
+  cacheCreationTokens: number;
+  cacheReadTokens: number;
   totalCost: number;
   toolMode: ToolDisplayMode;
   connectionStatus: ConnectionStatus;
   research: ResearchState;
   showDashboard: boolean;
+  pendingQuestion: UserQuestionRequest | null;
+  pendingPlan: WorkflowPlan | null;
+  workflowSteps: WorkflowStep[];
+  workflowActive: boolean;
+  workflowBatches: string[][];
+  workflowOutputs: Record<string, string>;
 }
 
 type Action =
@@ -56,17 +73,23 @@ type Action =
   | { type: "UPDATE_TOOL_MESSAGE"; toolId: string; toolOutput: string }
   | { type: "CLEAR_MESSAGES" }
   | { type: "SET_PROCESSING"; isProcessing: boolean }
+  | { type: "STOP_STREAM"; id: string }
   | { type: "SET_MODEL"; currentModel: string }
   | { type: "SET_AVAILABLE_MODELS"; availableModels: string[] }
   | { type: "SET_SESSION_INFO"; sessionAlias: string; sessionId: string; clientId: string; isSpectator: boolean }
-  | { type: "SET_USAGE"; inputTokens: number; outputTokens: number; totalCost: number }
+  | { type: "SET_USAGE"; inputTokens: number; outputTokens: number; cacheCreationTokens: number; cacheReadTokens: number; totalCost: number; partial?: boolean }
   | { type: "SET_TOOL_MODE"; toolMode: ToolDisplayMode }
   | { type: "SET_CONNECTION_STATUS"; connectionStatus: ConnectionStatus }
   | { type: "SET_RESEARCH_PHASE"; phase: ResearchPhaseName; progress: string }
   | { type: "SET_RESEARCH_SOURCES"; sourceCount: number }
   | { type: "ADD_RESEARCH_SUBTOPIC"; subtopic: SubtopicProgress }
   | { type: "RESET_RESEARCH" }
-  | { type: "SET_DASHBOARD"; show: boolean };
+  | { type: "SET_DASHBOARD"; show: boolean }
+  | { type: "SET_PENDING_QUESTION"; request: UserQuestionRequest | null }
+  | { type: "SET_PENDING_PLAN"; plan: WorkflowPlan | null }
+  | { type: "UPSERT_WORKFLOW_STEP"; step: WorkflowStep }
+  | { type: "APPEND_WORKFLOW_OUTPUT"; stepId: string; delta: string }
+  | { type: "RESET_WORKFLOW" };
 
 const INITIAL_RESEARCH: ResearchState = {
   active: false,
@@ -98,6 +121,13 @@ function reducer(state: State, action: Action): State {
       };
     case "CLEAR_MESSAGES":
       return { ...state, messages: [] };
+    case "STOP_STREAM":
+      return {
+        ...state,
+        messages: state.messages.map((m) =>
+          m.id === action.id ? { ...m, isStreaming: false } : m
+        ),
+      };
     case "SET_PROCESSING":
       return { ...state, isProcessing: action.isProcessing };
     case "SET_MODEL":
@@ -117,7 +147,10 @@ function reducer(state: State, action: Action): State {
         ...state,
         inputTokens: action.inputTokens,
         outputTokens: action.outputTokens,
-        totalCost: action.totalCost,
+        cacheCreationTokens: action.cacheCreationTokens,
+        cacheReadTokens: action.cacheReadTokens,
+        // Partial (streaming) frames carry no cost yet — keep last known cost.
+        totalCost: action.partial ? state.totalCost : action.totalCost,
       };
     case "SET_TOOL_MODE":
       return { ...state, toolMode: action.toolMode };
@@ -139,6 +172,30 @@ function reducer(state: State, action: Action): State {
       return { ...state, research: INITIAL_RESEARCH };
     case "SET_DASHBOARD":
       return { ...state, showDashboard: action.show };
+    case "SET_PENDING_QUESTION":
+      return { ...state, pendingQuestion: action.request };
+    case "SET_PENDING_PLAN":
+      return {
+        ...state,
+        pendingPlan: action.plan,
+        ...(action.plan?.batches ? { workflowBatches: action.plan.batches } : {}),
+      };
+    case "UPSERT_WORKFLOW_STEP": {
+      const idx = state.workflowSteps.findIndex((s) => s.id === action.step.id);
+      const steps =
+        idx >= 0
+          ? state.workflowSteps.map((s, i) => (i === idx ? { ...s, ...action.step } : s))
+          : [...state.workflowSteps, action.step];
+      return { ...state, workflowSteps: steps, workflowActive: true };
+    }
+    case "RESET_WORKFLOW":
+      return { ...state, workflowSteps: [], workflowActive: false, workflowBatches: [], workflowOutputs: {} };
+    case "APPEND_WORKFLOW_OUTPUT": {
+      const prev = state.workflowOutputs[action.stepId] ?? "";
+      // Cap per-step buffer to keep the panel light.
+      const next = (prev + action.delta).slice(-2000);
+      return { ...state, workflowOutputs: { ...state.workflowOutputs, [action.stepId]: next } };
+    }
     default:
       return state;
   }
@@ -162,11 +219,19 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
     isSpectator: false,
     inputTokens: 0,
     outputTokens: 0,
+    cacheCreationTokens: 0,
+    cacheReadTokens: 0,
     totalCost: 0,
     toolMode: "compact",
     connectionStatus: wsClient.getStatus(),
     research: INITIAL_RESEARCH,
     showDashboard: false,
+    pendingQuestion: null,
+    pendingPlan: null,
+    workflowSteps: [],
+    workflowActive: false,
+    workflowBatches: [],
+    workflowOutputs: {},
   });
 
   // ─── Image attachments ───
@@ -251,6 +316,33 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
       });
     }
   }, [wsClient, state.sessionId]);
+
+  // ─── AskUserQuestion answer handler ───
+  const handleQuestionAnswer = useCallback(
+    (answers: Record<string, string>, metadata?: Record<string, unknown>) => {
+      if (state.pendingQuestion) {
+        wsClient.sendUserQuestionResponse(state.pendingQuestion.requestId, answers, metadata);
+        dispatch({ type: "SET_PENDING_QUESTION", request: null });
+      }
+    },
+    [wsClient, state.pendingQuestion],
+  );
+
+  // ─── Workflow plan decision handler ───
+  const handlePlanDecision = useCallback(
+    (decision: "approve" | "modify" | "cancel", feedback?: string) => {
+      if (state.pendingPlan) {
+        wsClient.send({
+          type: "workflow_plan_response",
+          workflowId: state.pendingPlan.workflowId,
+          decision,
+          feedback,
+        });
+        dispatch({ type: "SET_PENDING_PLAN", plan: null });
+      }
+    },
+    [wsClient, state.pendingPlan],
+  );
 
   // ─── Dashboard toggle (Ctrl+P) ───
   useInput((input, key) => {
@@ -400,27 +492,47 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
                 subtopics={state.research.subtopics}
               />
             )}
-            {state.isProcessing && !state.research.active && <ThinkingIndicator isThinking={true} />}
+            {state.isProcessing && !state.research.active && !state.pendingQuestion && <ThinkingIndicator isThinking={true} />}
+            {state.pendingQuestion && (
+              <AskUserQuestion
+                request={state.pendingQuestion}
+                onAnswer={handleQuestionAnswer}
+              />
+            )}
+            {state.pendingPlan && (
+              <PlanReview
+                plan={state.pendingPlan}
+                onDecision={handlePlanDecision}
+              />
+            )}
+            {!state.pendingPlan && state.workflowSteps.length > 0 && (
+              <WorkflowProgress steps={state.workflowSteps} batches={state.workflowBatches} outputs={state.workflowOutputs} />
+            )}
           </Box>
           <StatusBar
             model={state.currentModel}
             isSpectator={state.isSpectator}
             inputTokens={state.inputTokens}
             outputTokens={state.outputTokens}
+            cacheCreationTokens={state.cacheCreationTokens}
+            cacheReadTokens={state.cacheReadTokens}
             totalCost={state.totalCost}
             connectionStatus={state.connectionStatus}
           />
           <InputPrompt
             onSubmit={handleSubmit}
-            isDisabled={state.isSpectator || state.isProcessing}
+            isDisabled={state.isSpectator || state.isProcessing || !!state.pendingQuestion}
             disabledReason={
-              state.isSpectator
+              state.pendingQuestion
+                ? "Answer the question above"
+                : state.isSpectator
                 ? "Spectator mode"
                 : state.isProcessing
                 ? "Processing..."
                 : undefined
             }
             initialHistory={inputHistory}
+            availableModels={state.availableModels}
             attachments={attachments}
             onClearAttachments={clearAttachments}
             onPaste={handlePaste}

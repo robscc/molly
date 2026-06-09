@@ -2,6 +2,7 @@ import { useEffect, useCallback, useRef } from "react";
 import type { WebSocketClient, ConnectionStatus } from "../ws-client.js";
 import type { ServerMessage } from "../../shared/protocol.js";
 import { detectResearchPhase, extractSourceCount, detectSubtopicCompletion } from "../../research/detector.js";
+import { setActiveWorkflow, updateActiveStep, clearActiveWorkflow } from "../../features/workflow/client/store.js";
 
 /** Flush interval for buffered stream deltas (ms) */
 const STREAM_FLUSH_INTERVAL = 100;
@@ -108,6 +109,18 @@ export function useServerMessages(
             isSpectator: false,
           });
           dispatch({ type: "SET_PROCESSING", isProcessing: false });
+          break;
+
+        case "session_reset":
+          // Server rotated to a fresh SDK session; adopt the new sessionId so
+          // the next message references the clean session (not the old one).
+          dispatch({
+            type: "SET_SESSION_INFO",
+            sessionAlias: state.sessionAlias,
+            sessionId: message.sessionId,
+            clientId: state.clientId,
+            isSpectator: false,
+          });
           break;
 
         case "session_history":
@@ -224,11 +237,23 @@ export function useServerMessages(
             type: "SET_USAGE",
             inputTokens: message.inputTokens,
             outputTokens: message.outputTokens,
+            cacheCreationTokens: message.cacheCreationTokens,
+            cacheReadTokens: message.cacheReadTokens,
             totalCost: message.cost,
+            partial: message.partial,
           });
           break;
 
         case "error":
+          // Finalize any in-progress stream before showing the error.
+          // Without this, the old assistant message retains isStreaming: true
+          // and currentAssistantId still points to it, causing subsequent
+          // responses to be appended into the same (now-stale) message block.
+          flushStreamBuffer();
+          if (currentAssistantId) {
+            dispatch({ type: "STOP_STREAM", id: currentAssistantId });
+            currentAssistantId = null;
+          }
           dispatch({
             type: "ADD_MESSAGE",
             message: {
@@ -240,6 +265,9 @@ export function useServerMessages(
             },
           });
           dispatch({ type: "SET_PROCESSING", isProcessing: false });
+          if (state.research.active) {
+            dispatch({ type: "RESET_RESEARCH" });
+          }
           break;
 
         case "tool_start":
@@ -286,6 +314,11 @@ export function useServerMessages(
           break;
 
         case "kicked":
+          flushStreamBuffer();
+          if (currentAssistantId) {
+            dispatch({ type: "STOP_STREAM", id: currentAssistantId });
+            currentAssistantId = null;
+          }
           dispatch({
             type: "ADD_MESSAGE",
             message: {
@@ -300,6 +333,70 @@ export function useServerMessages(
           // The WebSocket close event will trigger reconnection attempts,
           // but since we were kicked, we should fail permanently.
           // The ws-client handles this via the close code 4003.
+          break;
+
+        case "ask_user_question":
+          // Display interactive question UI and wait for user response
+          dispatch({
+            type: "SET_PENDING_QUESTION",
+            request: message.request,
+          });
+          break;
+
+        // ── Workflow feature ──
+        case "workflow_plan":
+          setActiveWorkflow({
+            workflowId: message.plan.workflowId,
+            task: message.plan.task,
+            steps: message.plan.steps,
+            plan: message.plan,
+          });
+          dispatch({ type: "SET_PENDING_PLAN", plan: message.plan });
+          break;
+
+        case "workflow_step":
+          // Keep the module store in sync (for subcommands) and update UI state.
+          updateActiveStep(message.step);
+          dispatch({ type: "UPSERT_WORKFLOW_STEP", step: message.step });
+          break;
+
+        case "workflow_step_output":
+          dispatch({
+            type: "APPEND_WORKFLOW_OUTPUT",
+            stepId: message.stepId,
+            delta: message.delta,
+          });
+          break;
+
+        case "workflow_step_transcript": {
+          const body = message.messages.length
+            ? message.messages.map((mm) => `[${mm.role}] ${mm.content}`).join("\n\n")
+            : "(无可用 transcript)";
+          dispatch({
+            type: "ADD_MESSAGE",
+            message: {
+              id: `wf-transcript-${Date.now()}`,
+              role: "system",
+              content: `📄 步骤 ${message.stepId} 的子 agent 记录:\n\n${body}`,
+              timestamp: Date.now(),
+            },
+          });
+          break;
+        }
+
+        case "workflow_done":
+          clearActiveWorkflow();
+          dispatch({ type: "SET_PENDING_PLAN", plan: null });
+          dispatch({ type: "RESET_WORKFLOW" });
+          dispatch({
+            type: "ADD_MESSAGE",
+            message: {
+              id: `wf-done-${Date.now()}`,
+              role: "system",
+              content: `✅ 工作流完成:${message.summary}`,
+              timestamp: Date.now(),
+            },
+          });
           break;
       }
     };

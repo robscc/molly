@@ -414,6 +414,36 @@ class SessionManager {
   async cleanup(): Promise<void> {
     this.sessions.clear();
   }
+
+  /**
+   * Reset a conversation to a fresh SDK session. Rotates the conversationId →
+   * sessionId mapping to a new UUID so the next query starts clean instead of
+   * resuming the old transcript (which may contain content the model/gateway
+   * can't replay, e.g. an image block from a prior Read). Clears in-memory
+   * history for the old session. Returns the new sessionId.
+   *
+   * `conversationId` is the alias the client joined with. Old transcript files
+   * are left on disk (no data loss); they're simply no longer resumed.
+   */
+  async resetSession(conversationId: string): Promise<string> {
+    const oldSessionId = await this.mapper.get(conversationId);
+    const newSessionId = await this.mapper.rotate(conversationId);
+
+    // Drop stale in-memory state for the old session id.
+    if (oldSessionId) this.sessions.delete(oldSessionId);
+
+    // Seed a fresh, empty in-memory session for the new id.
+    this.sessions.set(newSessionId, {
+      sessionId: newSessionId,
+      conversationId,
+      connectedClients: new Set(),
+      lastActivity: Date.now(),
+      messageCount: 0,
+      messageHistory: [],
+    });
+
+    return newSessionId;
+  }
 }
 
 export const sessionManager = new SessionManager();

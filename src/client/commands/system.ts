@@ -108,9 +108,12 @@ export function handleCompact(ctx: CommandContext) {
   ctx.dispatch(sysMessage("Context compaction is handled automatically by the SDK."));
 }
 
-/** /clear */
+/** /clear — clear the visible transcript AND reset the server session so the
+ *  next message starts a fresh SDK session (does not resume the old transcript). */
 export function handleClear(ctx: CommandContext) {
   ctx.dispatch({ type: "CLEAR_MESSAGES" });
+  ctx.wsClient.resetSession(ctx.state.sessionId);
+  ctx.dispatch(sysMessage("Context cleared. Started a fresh session."));
 }
 
 /** /dashboard — toggle the admin dashboard panel */

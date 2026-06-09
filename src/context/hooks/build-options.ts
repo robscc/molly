@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createSdkMcpServer, type HookInput, type HookJSONOutput, type McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import type { ContextHook } from "../types.js";
 import { createSendMessageTool } from "../../tools/dingtalk-message.js";
@@ -10,6 +10,26 @@ import { loadSkills, loadAllSkillContents } from "../../skills/loader.js";
 import { initializeProviders } from "../../skills/providers/index.js";
 import { seedBuiltins } from "../../skills/builtins.js";
 import { wrapUserInput, wrapContextSection, sanitizeForMemory } from "../../security/prompt-injection.js";
+import { askUserQuestion } from "../../server/ask-user-manager.js";
+import type { Question } from "../../shared/protocol.js";
+import { WORKFLOW_AGENTS } from "../../features/workflow/server/agents.js";
+
+/**
+ * Load custom tool environment variables from molly.config.json.
+ * These are merged into the SDK subprocess env, allowing users to
+ * inject arbitrary env vars for agent tool runtime.
+ */
+function loadToolEnvFromPipelineConfig(): Record<string, string> {
+  try {
+    const configPath = join(process.cwd(), "molly.config.json");
+    if (!existsSync(configPath)) return {};
+    const content = readFileSync(configPath, "utf-8");
+    const config = JSON.parse(content);
+    return config.toolEnv ?? {};
+  } catch {
+    return {};
+  }
+}
 
 const buildOptions: ContextHook = async (state) => {
   const { config, sendFn, conversationId, agentPrompt, publicMemory, modelOverride, wikiContext } = state;
@@ -109,6 +129,22 @@ const buildOptions: ContextHook = async (state) => {
     };
   }
 
+  // Merge user-defined MCP servers from .molly/settings.json. These are
+  // independent from Claude's config. A user entry may override a built-in by
+  // name (e.g. "dingtalk-docs"); "molly-tools" is reserved for the in-process
+  // tool instance and cannot be overridden.
+  for (const [name, serverCfg] of Object.entries(config.mcpServers ?? {})) {
+    if (name === "molly-tools") {
+      console.warn(`[mcp] Ignoring user MCP server "molly-tools": reserved name`);
+      continue;
+    }
+    mcpServers[name] = serverCfg;
+  }
+  console.log(`\u{1F50C} ${Object.keys(mcpServers).length} MCP server(s): ${Object.keys(mcpServers).join(", ")}`);
+
+  // Load custom tool env from molly.config.json (highest priority)
+  const pipelineToolEnv = loadToolEnvFromPipelineConfig();
+
   return {
     ...state,
     sessionId,
@@ -120,6 +156,9 @@ const buildOptions: ContextHook = async (state) => {
       tools: { type: "preset" as const, preset: "claude_code" as const },
       skills,
       mcpServers,
+      // Workflow execution dispatches subagents; make them available when a
+      // workflow phase is active.
+      ...(state.workflowPhase ? { agents: WORKFLOW_AGENTS } : {}),
       maxTurns: config.maxTurns,
       sessionStore,
       includePartialMessages: true,
@@ -132,8 +171,66 @@ const buildOptions: ContextHook = async (state) => {
         ...(config.anthropicAuthToken && { ANTHROPIC_AUTH_TOKEN: config.anthropicAuthToken }),
         ...(config.anthropicBaseUrl && { ANTHROPIC_BASE_URL: config.anthropicBaseUrl }),
         ...(config.anthropicAuthHeader && { ANTHROPIC_AUTH_HEADER: config.anthropicAuthHeader }),
+        ...(config.toolEnv),
+        ...pipelineToolEnv,
       },
       hooks: {
+        PreToolUse: [
+          {
+            matcher: "AskUserQuestion",
+            hooks: [
+              async (input: HookInput): Promise<HookJSONOutput> => {
+                if (input.hook_event_name === "PreToolUse") {
+                  const toolInput = input.tool_input as { questions?: Question[] };
+                  if (toolInput.questions && state.onServerMessage) {
+                    try {
+                      // Send question to client and wait for response
+                      const { answers, metadata } = await askUserQuestion(
+                        toolInput.questions,
+                        input.tool_use_id,
+                        (request) => {
+                          state.onServerMessage!({
+                            type: "ask_user_question",
+                            sessionId: state.sessionId,
+                            request,
+                          });
+                        }
+                      );
+
+                      // Return updated input with user's answers
+                      return {
+                        hookSpecificOutput: {
+                          hookEventName: "PreToolUse",
+                          permissionDecision: "allow",
+                          updatedInput: {
+                            ...toolInput,
+                            answers,
+                            metadata,
+                          },
+                        },
+                      };
+                    } catch (err) {
+                      console.error("[AskUserQuestion] Error:", err);
+                      return {
+                        hookSpecificOutput: {
+                          hookEventName: "PreToolUse",
+                          permissionDecision: "deny",
+                          permissionDecisionReason: `Failed to get user response: ${err instanceof Error ? err.message : String(err)}`,
+                        },
+                      };
+                    }
+                  }
+                }
+                return {
+                  hookSpecificOutput: {
+                    hookEventName: "PreToolUse",
+                    permissionDecision: "allow",
+                  },
+                };
+              },
+            ],
+          },
+        ],
         Stop: [
           {
             hooks: [

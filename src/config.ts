@@ -1,6 +1,22 @@
 import "dotenv/config";
 import { resolve, join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
+import type {
+  McpStdioServerConfig,
+  McpSSEServerConfig,
+  McpHttpServerConfig,
+} from "@anthropic-ai/claude-agent-sdk";
+
+/**
+ * JSON-serializable MCP server config a user can declare in
+ * .molly/settings.json. Mirrors the SDK / Claude Code `.mcp.json` shape
+ * (stdio / http / sse) but is stored in Molly's own config — fully
+ * independent from Claude's configuration.
+ */
+export type UserMcpServerConfig =
+  | McpStdioServerConfig
+  | McpSSEServerConfig
+  | McpHttpServerConfig;
 
 export type Config = {
   anthropicApiKey?: string;
@@ -33,6 +49,10 @@ export type Config = {
     rawDir: string;
     syncMemory: boolean;
   };
+  /** Custom environment variables injected into agent tool runtime (SDK env) */
+  toolEnv?: Record<string, string>;
+  /** User-defined MCP servers (stdio/http/sse), merged into the SDK mcpServers map. Independent from Claude's config. */
+  mcpServers?: Record<string, UserMcpServerConfig>;
 };
 
 type MollySettings = {
@@ -69,6 +89,10 @@ type MollySettings = {
     rawDir?: string;
     syncMemory?: boolean;
   };
+  /** Custom environment variables injected into agent tool runtime (SDK env) */
+  toolEnv?: Record<string, string>;
+  /** User-defined MCP servers (stdio/http/sse). Parsed + validated into Config.mcpServers. */
+  mcpServers?: Record<string, UserMcpServerConfig>;
 };
 
 function loadMollySettings(): MollySettings {
@@ -92,6 +116,59 @@ function requireEnv(name: string): string {
     throw new Error(`Missing required environment variable: ${name}`);
   }
   return value;
+}
+
+/**
+ * Validate and normalize user-declared MCP servers from settings.json.
+ * Accepts stdio (has `command`) or http/sse (`type` + `url`). Invalid
+ * entries are warned about and skipped rather than crashing startup.
+ */
+function parseMcpServers(
+  raw: unknown,
+): Record<string, UserMcpServerConfig> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+
+  const result: Record<string, UserMcpServerConfig> = {};
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      console.warn(`[mcp] Skipping server "${name}": config must be an object`);
+      continue;
+    }
+    const cfg = { ...(value as Record<string, unknown>) };
+
+    // Normalize transport-type aliases (case-insensitive). The SDK exposes
+    // Streamable HTTP as the "http" transport, so accept the common MCP-spec
+    // spellings (streamableHttp / streamable-http / http-stream) → "http".
+    if (typeof cfg.type === "string") {
+      const t = cfg.type.toLowerCase();
+      if (t.includes("sse")) cfg.type = "sse";
+      else if (t.includes("http")) cfg.type = "http";
+      else if (t.includes("stdio")) cfg.type = "stdio";
+    }
+
+    // stdio transport: requires a non-empty `command`
+    if (typeof cfg.command === "string" && cfg.command.length > 0) {
+      result[name] = cfg as unknown as McpStdioServerConfig;
+      continue;
+    }
+
+    // remote transport: requires type http|sse and a non-empty `url`
+    if (
+      (cfg.type === "http" || cfg.type === "sse") &&
+      typeof cfg.url === "string" &&
+      cfg.url.length > 0
+    ) {
+      result[name] = cfg as unknown as McpHttpServerConfig | McpSSEServerConfig;
+      continue;
+    }
+
+    console.warn(
+      `[mcp] Skipping server "${name}": need "command" (stdio) or "type":"http"|"sse" + "url" (remote). ` +
+      `For Streamable HTTP use "type":"http".`,
+    );
+  }
+
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 export function loadConfig(): Config {
@@ -175,5 +252,7 @@ export function loadConfig(): Config {
       rawDir: settings.obsidian.rawDir ?? "Molly/Raw",
       syncMemory: settings.obsidian.syncMemory ?? false,
     } : undefined,
+    toolEnv: settings.toolEnv,
+    mcpServers: parseMcpServers(settings.mcpServers),
   };
 }

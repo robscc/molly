@@ -7,31 +7,20 @@
       "source": "builtin:deep-research",
       "path": ".molly/skills/deep-research",
       "enabled": true,
-      "installedAt": "2026-05-31T17:46:17.386Z",
-      "updatedAt": "2026-05-31T17:46:17.386Z",
+      "installedAt": "2026-06-08T15:15:47.429Z",
+      "updatedAt": "2026-06-08T15:15:47.429Z",
       "checksum": "7218fc531de681a419ae5107702ccab72cdddb3cf88e06798d628fe1728f3e25"
     },
-    "volcengine-bill": {
-      "name": "volcengine-bill",
+    "meeting-autopilot": {
+      "name": "meeting-autopilot",
       "version": "1.0.0",
       "provider": "local",
-      "source": "local:/Users/songchenshuan/workspace/lab/cloud_check_agent/volcengine-bill",
-      "path": ".molly/skills/volcengine-bill",
+      "source": "local:/Users/songchenshuan/Downloads/meeting-autopilot.zip",
+      "path": ".molly/skills/meeting-autopilot",
       "enabled": true,
-      "installedAt": "2026-06-01T00:00:00.000Z",
-      "updatedAt": "2026-06-01T00:00:00.000Z",
-      "checksum": "1ff887673647ae900337369403243c94df61c084c16ff82e4e5a2cd38bf26c7a"
-    },
-    "aliyun-bill": {
-      "name": "aliyun-bill",
-      "version": "1.0.0",
-      "provider": "local",
-      "source": "local:/Users/songchenshuan/workspace/lab/cloud_check_agent/aliyun-bill",
-      "path": ".molly/skills/aliyun-bill",
-      "enabled": true,
-      "installedAt": "2026-06-01T00:00:00.000Z",
-      "updatedAt": "2026-06-01T00:00:00.000Z",
-      "checksum": "461ca27ceedf1dfa5eeb3fa4dbc9cfc37bb9e7cc1a13fdc8b400228e4f0c4a9f"
+      "installedAt": "2026-06-08T15:24:00.000Z",
+      "updatedAt": "2026-06-08T15:24:00.000Z",
+      "checksum": "2415214b3aecb18a4a912951e8fd3d63bc3cbcdd01d36b87e4ad0648d66a353b"
     }
   }
 }

@@ -27,6 +27,10 @@ data/workflow-transcripts/
 .molly/skills/*/__pycache__/
 .molly/skills/*/data/
 
+# Skill sensitive config (per skill .skillignore — provided locally, never committed)
+.molly/skills/*/mcp-config.json
+.molly/skills/*/.env
+
 # RTK runtime
 .rtk/
 

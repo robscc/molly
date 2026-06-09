@@ -77,6 +77,19 @@ This interactive command will:
     "memoryDir": "Molly/Memory",
     "syncMemory": false,
     "permissions": { "defaultLevel": "internal", "sessionRoles": {} }
+  },
+  "mcpServers": {
+    "filesystem": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/data"],
+      "env": { "ROOT": "/data" }
+    },
+    "my-remote": {
+      "type": "http",
+      "url": "https://example.com/mcp",
+      "headers": { "Authorization": "Bearer sk-xxx" }
+    }
   }
 }
 ```
@@ -194,6 +207,41 @@ type ContextHook = (state: ContextState) => Promise<ContextState>;
 { "pipeline": { "hooks": { "resolveAgent": "./custom/my-resolver.ts" } } }
 ```
 
+### Tool Environment Variables (`toolEnv`)
+
+Custom environment variables injected into the agent tool runtime (SDK subprocess env). Configure in `molly.config.json`:
+
+```json
+{
+  "toolEnv": {
+    "CUSTOM_API_KEY": "your-api-key",
+    "DATABASE_URL": "postgres://...",
+    "NODE_ENV": "production"
+  }
+}
+```
+
+**Merge priority** (highest to lowest):
+1. `molly.config.json` → `toolEnv` (overrides everything)
+2. `.molly/settings.json` → `toolEnv` (overrides auth vars and process.env)
+3. Auth variables from config (`ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, etc.)
+4. `process.env` (inherited system environment)
+
+### MCP Servers (`mcpServers`)
+
+User-defined MCP servers are declared under `mcpServers` in `.molly/settings.json`. This is **independent from Claude Code's config** — Molly never reads `~/.claude.json` or `.mcp.json`. The JSON shape mirrors the SDK / Claude `.mcp.json` format, so configs are portable, but they live in Molly's own (gitignored) settings file.
+
+**Transports:** `stdio` (`command` + optional `args`/`env`), `http` (`type: "http"` + `url` + optional `headers`), `sse` (`type: "sse"` + `url` + optional `headers`).
+
+**Loading & validation** (`src/config.ts` → `parseMcpServers`): an entry is valid if it has a non-empty `command` (stdio) or `type: "http"|"sse"` + non-empty `url` (remote). Invalid entries are warned about and skipped — they never crash startup. Result lands on `Config.mcpServers`.
+
+**Injection** (`src/context/hooks/build-options.ts`): user servers merge into the built-in map (`dingtalk-docs`, `molly-tools`, conditional `WebSearch`). A user entry may override a built-in by name; `molly-tools` is reserved (in-process instance) and cannot be overridden.
+
+**Visibility:**
+- `/mcp` — lists every server (built-in + user) with transport, live connection status, and per-server tool count.
+- **Dashboard → MCP tab** (`Ctrl+P`, key `5`) — same data in panel form.
+- Live status comes from the SDK `system/init` message, captured per-session in `src/server/mcp-status.ts`. It appears after the first query in a session; before that, only the static configured list shows.
+
 ## Server Components
 
 ### Authentication (`src/server/auth/`)
@@ -230,7 +278,8 @@ REST API routes are split into focused modules, composed by `routes/index.ts`:
 | `routes/memory.ts` | `/api/memory`, `/api/memory/summarize` |
 | `routes/skills.ts` | `/api/skills` CRUD (list, search, install, remove, enable, disable) |
 | `routes/wiki.ts` | All `/api/wiki/*` endpoints (search, list, stats, index, ingest, build, graph, backlinks, orphans, suggestions, history, diff) |
-| `routes/dashboard.ts` | `/api/dashboard` — aggregated metrics (usage, context, wiki stats) |
+| `routes/mcp.ts` | `/api/mcp` — MCP server list (built-in + user) with live status + tool counts |
+| `routes/dashboard.ts` | `/api/dashboard` — aggregated metrics (usage, context, wiki, mcp stats) |
 | `routes/auth.ts` | Token management + login endpoints |
 
 **Adding a new route group:** Create `routes/my-group.ts` exporting `registerMyGroupRoutes(app)`, then call it from `routes/index.ts`.
@@ -310,12 +359,14 @@ Tracks wiki search hit rate for dashboard metrics. Called from `injectWiki` hook
 
 ## Dashboard (`Ctrl+P`)
 
-Full-screen admin panel with 3 tabs for monitoring runtime metrics. See [`docs/dashboard.md`](docs/dashboard.md) for full details.
+Full-screen admin panel with 5 tabs for monitoring runtime metrics. See [`docs/dashboard.md`](docs/dashboard.md) for full details.
 
 **Tabs:**
 1. **Token Usage** — Session overview, per-query usage trend chart, last query stats
 2. **Context** — Context window usage bar, per-category breakdown with mini bars, optimization suggestions
 3. **Wiki** — Document/link/tag/orphan counts, retrieval hit rate, directory breakdown, top tags
+4. **Workflow** — Current/active workflows, history stats, recent runs
+5. **MCP** — Configured + connected MCP servers, transport, connection status, per-server tool counts
 
 **Key files:**
 - `src/client/components/Dashboard.tsx` — UI component
@@ -383,10 +434,12 @@ See [`docs/skills.md`](docs/skills.md) for supported providers, installation, ma
 | `src/server/routes/memory.ts` | Memory read + summarize endpoints |
 | `src/server/routes/skills.ts` | Skill management endpoints |
 | `src/server/routes/wiki.ts` | All wiki endpoints |
+| `src/server/routes/mcp.ts` | MCP server list endpoint + `buildMcpView` (shared with dashboard) |
 | `src/server/routes/dashboard.ts` | Dashboard aggregated metrics endpoint |
 | `src/server/session-manager.ts` | Session management with lock mechanism |
 | `src/server/query-executor.ts` | SDK query execution with streaming + usage tracking |
 | `src/server/usage-history.ts` | Per-query usage history for dashboard trends |
+| `src/server/mcp-status.ts` | Per-session live MCP status from SDK init message |
 | `src/server/ws-handler.ts` | WebSocket message routing |
 | `src/client/index.tsx` | CLI client entry |
 | `src/client/auth.ts` | Client-side token discovery (ADC pattern) |
@@ -398,6 +451,7 @@ See [`docs/skills.md`](docs/skills.md) for supported providers, installation, ma
 | `src/client/commands/system.ts` | System commands (model, sessions, memory, context, dashboard, help, etc.) |
 | `src/client/commands/wiki.ts` | All /wiki subcommands |
 | `src/client/commands/skill.ts` | /skill subcommands |
+| `src/client/commands/mcp.ts` | /mcp command (list MCP servers + status) |
 | `src/client/commands/image.ts` | /paste and /attach commands |
 | `src/client/commands/types.ts` | CommandContext interface and helpers |
 | `src/client/hooks/useServerMessages.ts` | WebSocket message handling hook |
@@ -432,9 +486,9 @@ See [`docs/skills.md`](docs/skills.md) for supported providers, installation, ma
 
 ## Configuration
 
-- **Project Settings**: `.molly/settings.json` (model config, API tokens, integrations - use `npm run init` to create, supports merge mode)
+- **Project Settings**: `.molly/settings.json` (model config, API tokens, integrations, `mcpServers` - use `npm run init` to create, supports merge mode)
 - **Environment**: `.env` (see `.env.example`)
-- **Pipeline**: `molly.config.json` (hook overrides, memory settings, GitHub token)
+- **Pipeline**: `molly.config.json` (hook overrides, memory settings, GitHub token, toolEnv)
 - **Routing**: `data/routing.json` (conversation → agent mapping)
 - **Agents**: `data/agents/*.md` (system prompts)
 - **Skills**: `.molly/skills/*.md` (agent capabilities)
@@ -463,3 +517,142 @@ See [`docs/skills.md`](docs/skills.md) for supported providers, installation, ma
 ## Type Checking
 
 Always run `npx tsc --noEmit` before committing. The project uses strict TypeScript with ES2022 target and bundler module resolution.
+
+<!-- rtk-instructions v2 -->
+# RTK (Rust Token Killer) - Token-Optimized Commands
+
+## Golden Rule
+
+**Always prefix commands with `rtk`**. If RTK has a dedicated filter, it uses it. If not, it passes through unchanged. This means RTK is always safe to use.
+
+**Important**: Even in command chains with `&&`, use `rtk`:
+```bash
+# ❌ Wrong
+git add . && git commit -m "msg" && git push
+
+# ✅ Correct
+rtk git add . && rtk git commit -m "msg" && rtk git push
+```
+
+## RTK Commands by Workflow
+
+### Build & Compile (80-90% savings)
+```bash
+rtk cargo build         # Cargo build output
+rtk cargo check         # Cargo check output
+rtk cargo clippy        # Clippy warnings grouped by file (80%)
+rtk tsc                 # TypeScript errors grouped by file/code (83%)
+rtk lint                # ESLint/Biome violations grouped (84%)
+rtk prettier --check    # Files needing format only (70%)
+rtk next build          # Next.js build with route metrics (87%)
+```
+
+### Test (60-99% savings)
+```bash
+rtk cargo test          # Cargo test failures only (90%)
+rtk go test             # Go test failures only (90%)
+rtk jest                # Jest failures only (99.5%)
+rtk vitest              # Vitest failures only (99.5%)
+rtk playwright test     # Playwright failures only (94%)
+rtk pytest              # Python test failures only (90%)
+rtk rake test           # Ruby test failures only (90%)
+rtk rspec               # RSpec test failures only (60%)
+rtk test <cmd>          # Generic test wrapper - failures only
+```
+
+### Git (59-80% savings)
+```bash
+rtk git status          # Compact status
+rtk git log             # Compact log (works with all git flags)
+rtk git diff            # Compact diff (80%)
+rtk git show            # Compact show (80%)
+rtk git add             # Ultra-compact confirmations (59%)
+rtk git commit          # Ultra-compact confirmations (59%)
+rtk git push            # Ultra-compact confirmations
+rtk git pull            # Ultra-compact confirmations
+rtk git branch          # Compact branch list
+rtk git fetch           # Compact fetch
+rtk git stash           # Compact stash
+rtk git worktree        # Compact worktree
+```
+
+Note: Git passthrough works for ALL subcommands, even those not explicitly listed.
+
+### GitHub (26-87% savings)
+```bash
+rtk gh pr view <num>    # Compact PR view (87%)
+rtk gh pr checks        # Compact PR checks (79%)
+rtk gh run list         # Compact workflow runs (82%)
+rtk gh issue list       # Compact issue list (80%)
+rtk gh api              # Compact API responses (26%)
+```
+
+### JavaScript/TypeScript Tooling (70-90% savings)
+```bash
+rtk pnpm list           # Compact dependency tree (70%)
+rtk pnpm outdated       # Compact outdated packages (80%)
+rtk pnpm install        # Compact install output (90%)
+rtk npm run <script>    # Compact npm script output
+rtk npx <cmd>           # Compact npx command output
+rtk prisma              # Prisma without ASCII art (88%)
+```
+
+### Files & Search (60-75% savings)
+```bash
+rtk ls <path>           # Tree format, compact (65%)
+rtk read <file>         # Code reading with filtering (60%)
+rtk grep <pattern>      # Search grouped by file (75%). Format flags (-c, -l, -L, -o, -Z) run raw.
+rtk find <pattern>      # Find grouped by directory (70%)
+```
+
+### Analysis & Debug (70-90% savings)
+```bash
+rtk err <cmd>           # Filter errors only from any command
+rtk log <file>          # Deduplicated logs with counts
+rtk json <file>         # JSON structure without values
+rtk deps                # Dependency overview
+rtk env                 # Environment variables compact
+rtk summary <cmd>       # Smart summary of command output
+rtk diff                # Ultra-compact diffs
+```
+
+### Infrastructure (85% savings)
+```bash
+rtk docker ps           # Compact container list
+rtk docker images       # Compact image list
+rtk docker logs <c>     # Deduplicated logs
+rtk kubectl get         # Compact resource list
+rtk kubectl logs        # Deduplicated pod logs
+```
+
+### Network (65-70% savings)
+```bash
+rtk curl <url>          # Compact HTTP responses (70%)
+rtk wget <url>          # Compact download output (65%)
+```
+
+### Meta Commands
+```bash
+rtk gain                # View token savings statistics
+rtk gain --history      # View command history with savings
+rtk discover            # Analyze Claude Code sessions for missed RTK usage
+rtk proxy <cmd>         # Run command without filtering (for debugging)
+rtk init                # Add RTK instructions to CLAUDE.md
+rtk init --global       # Add RTK to ~/.claude/CLAUDE.md
+```
+
+## Token Savings Overview
+
+| Category | Commands | Typical Savings |
+|----------|----------|-----------------|
+| Tests | vitest, playwright, cargo test | 90-99% |
+| Build | next, tsc, lint, prettier | 70-87% |
+| Git | status, log, diff, add, commit | 59-80% |
+| GitHub | gh pr, gh run, gh issue | 26-87% |
+| Package Managers | pnpm, npm, npx | 70-90% |
+| Files | ls, read, grep, find | 60-75% |
+| Infrastructure | docker, kubectl | 85% |
+| Network | curl, wget | 65-70% |
+
+Overall average: **60-90% token reduction** on common development operations.
+<!-- /rtk-instructions -->

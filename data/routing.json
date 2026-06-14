@@ -1,4 +1,6 @@
 {
   "defaultAgent": "default",
-  "rules": []
+  "rules": [
+    { "match": { "conversationId": "__co-copilot__" }, "agent": "co-copilot" }
+  ]
 }

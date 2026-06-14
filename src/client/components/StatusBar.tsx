@@ -9,8 +9,8 @@ interface StatusBarProps {
   outputTokens: number;
   cacheCreationTokens: number;
   cacheReadTokens: number;
-  totalCost: number;
   connectionStatus?: ConnectionStatus;
+  coCopilotMode?: boolean;
 }
 
 /** Compact token count (e.g. 1.2k, 3.4M). */
@@ -41,12 +41,12 @@ function getStatusIndicator(status?: ConnectionStatus): { symbol: string; color:
   }
 }
 
-export function StatusBar({ model, isSpectator, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, totalCost, connectionStatus }: StatusBarProps) {
+export function StatusBar({ model, isSpectator, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, connectionStatus, coCopilotMode }: StatusBarProps) {
   const status = getStatusIndicator(connectionStatus);
   const hasCache = cacheReadTokens > 0 || cacheCreationTokens > 0;
 
   return (
-    <Box flexDirection="column" borderStyle="single" borderColor="gray" paddingX={1}>
+    <Box flexDirection="column" borderStyle="single" borderColor={coCopilotMode ? "magenta" : "gray"} paddingX={1}>
       <Box justifyContent="space-between">
         <Box>
           <Text color={status.color} bold>
@@ -58,6 +58,12 @@ export function StatusBar({ model, isSpectator, inputTokens, outputTokens, cache
             Model:
           </Text>
           <Text> {model || "(not set)"}</Text>
+          {coCopilotMode && (
+            <Text color="magenta" bold>
+              {" "}
+              🤝 CO-COPILOT
+            </Text>
+          )}
           {isSpectator && (
             <Text color="yellow" bold>
               {" "}
@@ -77,9 +83,8 @@ export function StatusBar({ model, isSpectator, inputTokens, outputTokens, cache
               <Text color="magenta">{fmtTok(cacheCreationTokens)}↑</Text>
             </Text>
           )}
-          <Text color="yellow"> | ${totalCost.toFixed(4)}</Text>
           <Text color="gray"> │ </Text>
-          <Text color="gray" dimColor>Ctrl+P dashboard</Text>
+          <Text color="gray" dimColor>{coCopilotMode ? "Esc 返回主会话" : "Ctrl+P dashboard"}</Text>
         </Box>
       </Box>
     </Box>

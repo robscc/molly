@@ -14,7 +14,7 @@ export interface CommandActions {
   SET_AVAILABLE_MODELS: { availableModels: string[] };
   SET_TOOL_MODE: { toolMode: ToolDisplayMode };
   SET_SESSION_INFO: { sessionAlias: string; sessionId: string; clientId: string; isSpectator: boolean };
-  SET_USAGE: { inputTokens: number; outputTokens: number; totalCost: number };
+  SET_USAGE: { inputTokens: number; outputTokens: number };
   SET_CONNECTION_STATUS: { connectionStatus: string };
   SET_RESEARCH_PHASE: { phase: string; progress: string };
   SET_RESEARCH_SOURCES: { sourceCount: number };
@@ -32,6 +32,10 @@ export interface CommandState {
   availableModels: string[];
   toolMode: ToolDisplayMode;
   clientId: string;
+  /** Whether the CLI is currently switched into the co-copilot session. */
+  coCopilotMode?: boolean;
+  /** Alias to return to when leaving the co-copilot session. */
+  previousSessionAlias?: string | null;
 }
 
 /** Shared dependencies for all command handlers */

@@ -23,6 +23,11 @@ export type ContextState = {
    * by the WorkflowFeature via plain JSON-plan queries, not plan mode.)
    */
   workflowPhase?: "executing";
+  /**
+   * Agent profile. "co-copilot" swaps in the dedicated skill set + MCP subset
+   * (its own tools) for the independent co-copilot session. Absent = main session.
+   */
+  profile?: "co-copilot";
   sessionId: string;
   options: Options | null;
 };

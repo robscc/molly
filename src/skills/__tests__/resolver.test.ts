@@ -1,7 +1,10 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { resolveDependencies, checkDependencies, getDependencyTree, detectCircularDependencies } from '../resolver.js';
 import { skillRegistry } from '../registry.js';
 import { providerRegistry } from '../providers/index.js';
+import { mkdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 // Mock providers
 const mockProvider = {
@@ -11,11 +14,24 @@ const mockProvider = {
 };
 
 describe('resolver', () => {
+  let testDir: string;
+  let prevDataDir: string | undefined;
+
   beforeEach(async () => {
+    testDir = join(tmpdir(), `molly-resolver-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    await mkdir(testDir, { recursive: true });
+    prevDataDir = process.env.MOLLY_DATA_DIR;
+    process.env.MOLLY_DATA_DIR = testDir;
     await skillRegistry.clear();
     providerRegistry.clear();
     providerRegistry.register(mockProvider as any);
     vi.clearAllMocks();
+  });
+
+  afterEach(async () => {
+    await rm(testDir, { recursive: true, force: true });
+    if (prevDataDir === undefined) delete process.env.MOLLY_DATA_DIR;
+    else process.env.MOLLY_DATA_DIR = prevDataDir;
   });
 
   describe('resolveDependencies', () => {

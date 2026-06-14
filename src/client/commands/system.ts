@@ -86,7 +86,7 @@ export function handleContext(ctx: CommandContext) {
       if (lastUsage && lastUsage.inputTokens > 0) {
         const inputStr = lastUsage.inputTokens >= 1_000 ? `${(lastUsage.inputTokens / 1_000).toFixed(1)}k` : String(lastUsage.inputTokens);
         const outputStr = lastUsage.outputTokens >= 1_000 ? `${(lastUsage.outputTokens / 1_000).toFixed(1)}k` : String(lastUsage.outputTokens);
-        usageLine = `\n\nActual usage (last query):\n  Input: ${inputStr} tokens → Output: ${outputStr} tokens\n  Cost: $${lastUsage.cost.toFixed(4)}`;
+        usageLine = `\n\nActual usage (last query):\n  Input: ${inputStr} tokens → Output: ${outputStr} tokens`;
       }
 
       dispatch(sysMessage([

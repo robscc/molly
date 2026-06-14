@@ -15,6 +15,7 @@ import { respondToQuestion, cancelAllPendingQuestions } from "./ask-user-manager
 import { InputStream, userInput } from "./interaction/input-stream.js";
 import type { QueryExecutionContext } from "./types.js";
 import type { ServerMessage } from "../shared/protocol.js";
+import { CO_COPILOT_ALIAS } from "../features/co-copilot/protocol.js";
 
 type MessageHandler = (message: ServerMessage) => void;
 
@@ -57,7 +58,7 @@ class QueryExecutor {
             onMessage({
               type: "stream_delta",
               sessionId,
-              content: `⚠️ Skill "${skillCmd.skillName}" 未安装或未启用。\n\n请先运行 \`npm run init\` 重新初始化默认技能，\n\n或手动安装: \`/skill install local:.molly/skills/${skillCmd.skillName}\``,
+              content: `⚠️ Skill "${skillCmd.skillName}" 未安装或未启用。\n\n请先运行 \`npm run init\` 重新初始化默认技能，\n\n或手动安装: \`/skill install <source>\``,
             });
             onMessage({
               type: "stream_end",
@@ -71,7 +72,6 @@ class QueryExecutor {
               outputTokens: 0,
               cacheCreationTokens: 0,
               cacheReadTokens: 0,
-              cost: 0,
             });
             return;
           }
@@ -113,6 +113,7 @@ Search in both English and Chinese for comprehensive coverage.`;
         onServerMessage: onMessage,
         modelOverride: model,
         prompt: effectivePrompt,
+        ...(conversationId === CO_COPILOT_ALIAS ? { profile: "co-copilot" as const } : {}),
       });
 
       // Wrap the user's prompt in XML isolation tags for the LLM.
@@ -152,9 +153,7 @@ Search in both English and Chinese for comprehensive coverage.`;
       let lastUsageEmit = 0;
       const USAGE_THROTTLE_MS = 300;
 
-      // Emit a live (partial) usage snapshot. Cost is unknown until the final
-      // result, so partial frames carry cost: 0 and the client preserves the
-      // previously shown cost while partial === true.
+      // Emit a live (partial) usage snapshot.
       const emitPartialUsage = () => {
         onMessage({
           type: "usage",
@@ -163,7 +162,6 @@ Search in both English and Chinese for comprehensive coverage.`;
           outputTokens: accumOutput + curTurnOutput,
           cacheCreationTokens: accumCacheCreate,
           cacheReadTokens: accumCacheRead,
-          cost: 0,
           partial: true,
         });
         lastUsageEmit = Date.now();
@@ -253,13 +251,11 @@ Search in both English and Chinese for comprehensive coverage.`;
               u?.cache_creation_input_tokens ?? accumCacheCreate;
             const cacheReadTokens =
               u?.cache_read_input_tokens ?? accumCacheRead;
-            const cost = message.total_cost_usd ?? 0;
 
             // Record actual usage for context analyzer
             recordSessionUsage(resolvedSessionId, {
               inputTokens,
               outputTokens,
-              cost,
             });
 
             // Record usage for dashboard history
@@ -268,7 +264,6 @@ Search in both English and Chinese for comprehensive coverage.`;
               outputTokens,
               cacheCreationTokens,
               cacheReadTokens,
-              cost,
               model: model || config.model,
             });
 
@@ -279,7 +274,6 @@ Search in both English and Chinese for comprehensive coverage.`;
               outputTokens,
               cacheCreationTokens,
               cacheReadTokens,
-              cost,
             });
 
             // Send final result if we have it

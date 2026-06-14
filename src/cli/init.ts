@@ -8,6 +8,9 @@ const MOLLY_DIR = ".molly";
 const SETTINGS_FILE = "settings.json";
 
 const TEMPLATE_SETTINGS = {
+  // Runtime data root (sessions, memory, skills, uploads, …). Empty = ./data.
+  // Set an absolute path to keep runtime artifacts out of the repo.
+  dataDir: "",
   model: {
     default: "aliyun/qwen3.7-max[1M]",
     available: [

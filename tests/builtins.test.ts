@@ -35,7 +35,7 @@ describe("Built-in Skills — seedBuiltins", () => {
     vi.restoreAllMocks();
   });
 
-  it("should seed deep-research skill to .molly/skills/", async () => {
+  it("should seed deep-research skill to {dataDir}/skills/", async () => {
     const { seedBuiltins } = await import("../src/skills/builtins.js");
     const { skillRegistry } = await import("../src/skills/registry.js");
 
@@ -43,7 +43,7 @@ describe("Built-in Skills — seedBuiltins", () => {
 
     expect(seeded).toContain("deep-research");
 
-    const skillFile = join(testDir, ".molly", "skills", "deep-research", "skill.md");
+    const skillFile = join(testDir, "skills", "deep-research", "skill.md");
     expect(existsSync(skillFile)).toBe(true);
 
     const content = readFileSync(skillFile, "utf-8");
@@ -64,7 +64,7 @@ describe("Built-in Skills — seedBuiltins", () => {
   });
 
   it("should NOT overwrite existing skill when already registered", async () => {
-    const skillDir = join(testDir, ".molly", "skills", "deep-research");
+    const skillDir = join(testDir, "skills", "deep-research");
     mkdirSync(skillDir, { recursive: true });
     writeFileSync(join(skillDir, "skill.md"), "# My Custom Version", "utf-8");
 
@@ -91,7 +91,7 @@ describe("Built-in Skills — seedBuiltins", () => {
   });
 
   it("should re-register skill if directory exists but registry is empty", async () => {
-    const skillDir = join(testDir, ".molly", "skills", "deep-research");
+    const skillDir = join(testDir, "skills", "deep-research");
     mkdirSync(skillDir, { recursive: true });
     writeFileSync(join(skillDir, "skill.md"), "# Custom Content", "utf-8");
 
@@ -110,14 +110,14 @@ describe("Built-in Skills — seedBuiltins", () => {
     expect(content).toBe("# Custom Content");
   });
 
-  it("should create .molly/skills/ directory if missing", async () => {
+  it("should create {dataDir}/skills/ directory if missing", async () => {
     const { seedBuiltins } = await import("../src/skills/builtins.js");
 
-    expect(existsSync(join(testDir, ".molly", "skills"))).toBe(false);
+    expect(existsSync(join(testDir, "skills"))).toBe(false);
 
     await seedBuiltins(testDir);
 
-    expect(existsSync(join(testDir, ".molly", "skills", "deep-research", "skill.md"))).toBe(true);
+    expect(existsSync(join(testDir, "skills", "deep-research", "skill.md"))).toBe(true);
   });
 
   it("BUILTIN_SKILLS should contain deep-research", async () => {
@@ -137,7 +137,7 @@ describe("Built-in Skills — seedBuiltins", () => {
     await seedBuiltins(testDir);
 
     const content = readFileSync(
-      join(testDir, ".molly", "skills", "deep-research", "skill.md"),
+      join(testDir, "skills", "deep-research", "skill.md"),
       "utf-8",
     );
 
@@ -195,7 +195,7 @@ describe("Built-in Skills — seedBuiltins", () => {
 
     expect(skillRegistry.register).toHaveBeenCalledWith(
       expect.objectContaining({
-        path: ".molly/skills/deep-research",
+        path: join(testDir, "skills", "deep-research"),
       }),
     );
   });

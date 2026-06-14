@@ -16,20 +16,20 @@ dist/
 # Playwright logs
 .playwright-mcp/
 
-# Runtime data
+# Runtime data (default dataDir = ./data; relocate via settings.json "dataDir")
+# routing.json + agents/ stay tracked (configDir); everything below is runtime.
 data/memory/pool/
+data/memory/public.md
 data/sessions/
 data/bills/
 data/uploads/
 data/workflow-transcripts/
+data/co-copilot/
+data/research/
+data/skills/
 
-# Skill runtime artifacts
-.molly/skills/*/__pycache__/
-.molly/skills/*/data/
-
-# Skill sensitive config (per skill .skillignore — provided locally, never committed)
-.molly/skills/*/mcp-config.json
-.molly/skills/*/.env
+# Legacy skills location (pre-dataDir installs under .molly/skills)
+.molly/skills/
 
 # RTK runtime
 .rtk/

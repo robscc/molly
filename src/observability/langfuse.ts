@@ -65,7 +65,6 @@ export async function* withLangfuse(
           metadata: {
             durationMs: Date.now() - startTime,
             numTurns: message.num_turns,
-            totalCostUsd: message.total_cost_usd,
           },
         });
       }

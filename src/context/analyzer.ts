@@ -49,7 +49,6 @@ export interface ContextBreakdown {
   lastUsage?: {
     inputTokens: number;
     outputTokens: number;
-    cost: number;
   };
 }
 
@@ -108,7 +107,7 @@ function getModelContextWindow(model: string): number {
 // ─── Category analyzers ────────────────────────────────────────
 
 async function getAgentPromptTokens(conversationId: string, config: ReturnType<typeof loadConfig>): Promise<{ tokens: number; agentName: string }> {
-  const routingPath = join(config.dataDir, "routing.json");
+  const routingPath = join(config.configDir, "routing.json");
   let agentName = "default";
 
   if (existsSync(routingPath)) {
@@ -124,9 +123,9 @@ async function getAgentPromptTokens(conversationId: string, config: ReturnType<t
     }
   }
 
-  const agentPath = join(config.dataDir, "agents", `${agentName}.md`);
+  const agentPath = join(config.configDir, "agents", `${agentName}.md`);
   if (!existsSync(agentPath)) {
-    const fallback = join(config.dataDir, "agents", "default.md");
+    const fallback = join(config.configDir, "agents", "default.md");
     if (existsSync(fallback)) {
       const content = await readFile(fallback, "utf-8");
       return { tokens: estimateTokens(content), agentName: "default" };
@@ -394,14 +393,14 @@ export async function analyzeContext(
 // ─── Session usage tracking ────────────────────────────────────
 
 /** In-memory store of last known usage per session */
-const sessionUsageMap = new Map<string, { inputTokens: number; outputTokens: number; cost: number }>();
+const sessionUsageMap = new Map<string, { inputTokens: number; outputTokens: number }>();
 
 /**
  * Record actual SDK usage for a session (called from query-executor on result).
  */
 export function recordSessionUsage(
   sessionId: string,
-  usage: { inputTokens: number; outputTokens: number; cost: number },
+  usage: { inputTokens: number; outputTokens: number },
 ): void {
   sessionUsageMap.set(sessionId, usage);
 }
@@ -409,6 +408,6 @@ export function recordSessionUsage(
 /**
  * Get last recorded usage for a session.
  */
-function getSessionUsage(sessionId: string): { inputTokens: number; outputTokens: number; cost: number } | null {
+function getSessionUsage(sessionId: string): { inputTokens: number; outputTokens: number } | null {
   return sessionUsageMap.get(sessionId) ?? null;
 }

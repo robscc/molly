@@ -11,7 +11,6 @@ interface UsageEntry {
   outputTokens: number;
   cacheCreationTokens: number;
   cacheReadTokens: number;
-  cost: number;
   model: string;
 }
 
@@ -57,7 +56,6 @@ export function getGlobalUsageStats(): {
   totalOutputTokens: number;
   totalCacheCreationTokens: number;
   totalCacheReadTokens: number;
-  totalCost: number;
   sessionCount: number;
 } {
   let totalQueries = 0;
@@ -65,7 +63,6 @@ export function getGlobalUsageStats(): {
   let totalOutputTokens = 0;
   let totalCacheCreationTokens = 0;
   let totalCacheReadTokens = 0;
-  let totalCost = 0;
 
   for (const history of historyMap.values()) {
     for (const entry of history) {
@@ -74,7 +71,6 @@ export function getGlobalUsageStats(): {
       totalOutputTokens += entry.outputTokens;
       totalCacheCreationTokens += entry.cacheCreationTokens;
       totalCacheReadTokens += entry.cacheReadTokens;
-      totalCost += entry.cost;
     }
   }
 
@@ -84,7 +80,6 @@ export function getGlobalUsageStats(): {
     totalOutputTokens,
     totalCacheCreationTokens,
     totalCacheReadTokens,
-    totalCost,
     sessionCount: historyMap.size,
   };
 }

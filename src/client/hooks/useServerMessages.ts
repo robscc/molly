@@ -76,9 +76,12 @@ export function useServerMessages(
           break;
 
         case "joined":
+          // Adopt the alias from the server (supports runtime session switching,
+          // e.g. entering/leaving the co-copilot session) rather than the stale
+          // closure value.
           dispatch({
             type: "SET_SESSION_INFO",
-            sessionAlias: state.sessionAlias,
+            sessionAlias: message.conversationId,
             sessionId: message.sessionId,
             clientId: state.clientId,
             isSpectator: message.isSpectator,
@@ -134,6 +137,11 @@ export function useServerMessages(
                 timestamp: histMsg.timestamp,
               },
             });
+            // Seed ↑/↓ recall history with prior user inputs so reconnects and
+            // session switches keep earlier messages reachable via the up arrow.
+            if (histMsg.role === "user") {
+              dispatch({ type: "ADD_INPUT_HISTORY", input: histMsg.content });
+            }
           }
           break;
 
@@ -239,7 +247,6 @@ export function useServerMessages(
             outputTokens: message.outputTokens,
             cacheCreationTokens: message.cacheCreationTokens,
             cacheReadTokens: message.cacheReadTokens,
-            totalCost: message.cost,
             partial: message.partial,
           });
           break;
@@ -311,6 +318,7 @@ export function useServerMessages(
         case "config_update":
           dispatch({ type: "SET_MODEL", currentModel: message.currentModel });
           dispatch({ type: "SET_AVAILABLE_MODELS", availableModels: message.availableModels });
+          dispatch({ type: "SET_DATA_DIR", dataDir: message.dataDir });
           break;
 
         case "kicked":

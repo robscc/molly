@@ -79,12 +79,12 @@ export type ServerMessage =
   | { type: "lock_released"; sessionId: string }
   | { type: "session_reset"; sessionId: string; conversationId: string }
   | { type: "permission_request"; requestId: string; toolName: string; toolInput: Record<string, unknown> }
-  | { type: "usage"; sessionId: string; inputTokens: number; outputTokens: number; cacheCreationTokens: number; cacheReadTokens: number; cost: number; partial?: boolean }
+  | { type: "usage"; sessionId: string; inputTokens: number; outputTokens: number; cacheCreationTokens: number; cacheReadTokens: number; partial?: boolean }
   | { type: "error"; message: string }
   | { type: "kicked"; reason: "token_expired" | "token_revoked" | "manual"; message: string }
   | { type: "welcome"; clientId: string; serverVersion: string }
   | { type: "joined"; sessionId: string; conversationId: string; isSpectator: boolean }
-  | { type: "config_update"; currentModel: string; availableModels: string[] }
+  | { type: "config_update"; currentModel: string; availableModels: string[]; dataDir: string }
   | { type: "session_history"; sessionId: string; messages: HistoryMessage[] }
   | { type: "research_phase"; sessionId: string; phase: ResearchPhase }
   | { type: "research_finding"; sessionId: string; finding: ResearchFinding }
@@ -160,7 +160,6 @@ export interface ContextBreakdown {
   lastUsage?: {
     inputTokens: number;
     outputTokens: number;
-    cost: number;
   };
 }
 

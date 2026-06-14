@@ -9,6 +9,8 @@ import type { ClientMessage, ServerMessage } from "../shared/protocol.js";
 interface AppState {
   currentModel: string;
   availableModels: string[];
+  /** Runtime dataDir (config.dataDir) sent to clients so they resolve the same uploads path. */
+  dataDir: string;
 }
 
 /** Auth context passed from WebSocket verifyClient */
@@ -180,6 +182,7 @@ async function handleMessage(
         type: "config_update",
         currentModel: state.currentModel,
         availableModels: state.availableModels,
+        dataDir: state.dataDir,
       });
       break;
     }
@@ -343,6 +346,7 @@ async function handleMessage(
           type: "config_update",
           currentModel: state.currentModel,
           availableModels: state.availableModels,
+          dataDir: state.dataDir,
         });
       }
       break;

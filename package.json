@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "init": "tsx src/cli/init.ts",
+    "migrate-data": "tsx src/cli/migrate.ts",
     "auth": "tsx src/cli/auth.ts",
     "login": "tsx src/cli/auth.ts login",
     "dev:server": "tsx src/server/index.ts",

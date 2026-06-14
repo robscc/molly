@@ -4,7 +4,7 @@
  * Combines data from:
  *   1. Context Analyzer — token breakdown by category
  *   2. Wiki Stats — document count, links, tags
- *   3. Usage History — per-query token/cost trends
+ *   3. Usage History — per-query token trends
  *   4. Wiki Retrieval Stats — hit rate metrics
  */
 import type { Hono } from "hono";
@@ -16,6 +16,7 @@ import { getUsageHistory, getGlobalUsageStats } from "../usage-history.js";
 import { buildMcpView } from "./mcp.js";
 import { getWorkflowHistory, getWorkflowStats } from "../../features/workflow/server/history.js";
 import { workflowRegistry } from "../features/registry.js";
+import { buildOverview as buildCoCopilotOverview } from "../../features/co-copilot/server/overview.js";
 
 interface AppState {
   currentModel: string;
@@ -48,7 +49,7 @@ export function registerDashboardRoutes(app: Hono, state: AppState) {
       const model = c.req.query("model") || state.currentModel;
 
       // Gather all data in parallel
-      const [contextData, wikiData, retrievalStats, usageHistory, globalStats] =
+      const [contextData, wikiData, retrievalStats, usageHistory, globalStats, coCopilot] =
         await Promise.all([
           // Context breakdown
           analyzeContext(sessionId, conversationId, model),
@@ -60,6 +61,8 @@ export function registerDashboardRoutes(app: Hono, state: AppState) {
           Promise.resolve(getUsageHistory(sessionId, 20)),
           // Global usage stats
           Promise.resolve(getGlobalUsageStats()),
+          // Co-copilot overview (experiences, todos, scheduler)
+          buildCoCopilotOverview().catch(() => null),
         ]);
 
       const current = workflowRegistry.get(sessionId);
@@ -82,6 +85,7 @@ export function registerDashboardRoutes(app: Hono, state: AppState) {
         globalStats,
         workflow,
         mcp: buildMcpView(sessionId),
+        coCopilot,
         timestamp: Date.now(),
       });
     } catch (err) {

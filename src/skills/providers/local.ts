@@ -13,8 +13,7 @@ import type {
   SearchOptions,
 } from "../types.js";
 import { ProviderError, SkillNotFoundError } from "./types.js";
-
-const SKILLS_DIR = ".molly/skills";
+import { resolveDataDir } from "../../config.js";
 
 /**
  * Provider for local filesystem skills.
@@ -25,8 +24,10 @@ export class LocalProvider implements SkillProvider {
 
   private skillsDir: string;
 
-  constructor(skillsDir: string = SKILLS_DIR) {
-    this.skillsDir = resolve(skillsDir);
+  constructor(skillsDir?: string) {
+    // Default to the skills directory under the runtime dataDir
+    // (settings.json `dataDir` > MOLLY_DATA_DIR > ./data).
+    this.skillsDir = resolve(skillsDir ?? join(resolveDataDir(), "skills"));
   }
 
   canHandle(source: ParsedSource): boolean {

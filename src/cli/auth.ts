@@ -12,7 +12,6 @@
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { loadConfig } from "../config.js";
 import { CredentialStore } from "../server/auth/credential-store.js";
 import { TokenWatcher } from "../server/auth/token-watcher.js";
 
@@ -58,8 +57,7 @@ function formatExpiry(expiresAt: string | null): string {
 // ─── Commands ───
 
 async function showToken() {
-  const config = loadConfig();
-  const credentialsPath = join(config.dataDir, "..", ".molly", "credentials.json");
+  const credentialsPath = join(process.cwd(), ".molly", "credentials.json");
 
   if (!existsSync(credentialsPath)) {
     console.log("No credentials file found. Start the server to generate an initial token.");
@@ -130,8 +128,7 @@ async function listTokens() {
   } catch (err) {
     // Fallback: read directly from file
     console.log("Could not reach server, reading from file directly...\n");
-    const config = loadConfig();
-    const credentialsPath = join(config.dataDir, "..", ".molly", "credentials.json");
+    const credentialsPath = join(process.cwd(), ".molly", "credentials.json");
     if (!existsSync(credentialsPath)) {
       console.log("No credentials file found.");
       return;

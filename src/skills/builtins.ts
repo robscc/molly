@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { resolveDataDir } from "../config.js";
 import { skillRegistry } from "./registry.js";
 import type { InstalledSkill } from "./types.js";
 
@@ -263,22 +264,21 @@ function checksum(content: string): string {
 }
 
 /**
- * Seed all built-in default skills into .molly/skills/ and the registry.
+ * Seed all built-in default skills into {dataDir}/skills/ and the registry.
  *
  * Behavior:
- * - If a skill directory already exists at .molly/skills/{name}/, it is SKIPPED
- *   (user customizations are preserved)
+ * - If a skill directory already exists at {dataDir}/skills/{name}/, it is
+ *   SKIPPED (user customizations are preserved)
  * - If the skill does not exist, it is created and registered
  *
- * @param cwd - Working directory (defaults to process.cwd())
+ * @param dataDirOverride - Runtime dataDir override (defaults to resolveDataDir())
  * @returns List of skill names that were seeded (empty if all already existed)
  */
-export async function seedBuiltins(cwd?: string): Promise<string[]> {
-  const workDir = cwd ?? process.cwd();
-  const skillsDir = join(workDir, ".molly", "skills");
+export async function seedBuiltins(dataDirOverride?: string): Promise<string[]> {
+  const skillsDir = join(dataDirOverride ?? resolveDataDir(), "skills");
   const seeded: string[] = [];
 
-  // Ensure .molly/skills directory exists
+  // Ensure the skills directory exists
   if (!existsSync(skillsDir)) {
     mkdirSync(skillsDir, { recursive: true });
   }
@@ -306,7 +306,7 @@ export async function seedBuiltins(cwd?: string): Promise<string[]> {
       version: builtin.version,
       provider: "local",
       source: `builtin:${builtin.name}`,
-      path: `.molly/skills/${builtin.name}`,
+      path: skillDir,
       enabled: true,
       installedAt: now,
       updatedAt: now,

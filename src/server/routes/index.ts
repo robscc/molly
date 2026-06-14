@@ -7,6 +7,7 @@ import { registerWikiRoutes } from "./wiki.js";
 import { registerMcpRoutes } from "./mcp.js";
 import { registerAuthRoutes } from "./auth.js";
 import { registerDashboardRoutes } from "./dashboard.js";
+import { registerCoCopilotRoutes } from "./co-copilot.js";
 import type { CredentialStore } from "../auth/credential-store.js";
 import type { TokenWatcher } from "../auth/token-watcher.js";
 
@@ -28,4 +29,5 @@ export function routes(app: Hono, state: AppState, credentialStore: CredentialSt
   registerMcpRoutes(app);
   registerAuthRoutes(app, credentialStore, tokenWatcher);
   registerDashboardRoutes(app, state);
+  registerCoCopilotRoutes(app);
 }

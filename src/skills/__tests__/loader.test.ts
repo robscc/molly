@@ -7,15 +7,22 @@ import { tmpdir } from 'node:os';
 
 describe('loader', () => {
   let testDir: string;
+  let prevDataDir: string | undefined;
 
   beforeEach(async () => {
-    testDir = join(tmpdir(), `molly-loader-test-${Date.now()}`);
+    testDir = join(tmpdir(), `molly-loader-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     await mkdir(testDir, { recursive: true });
+    // Isolate the registry singleton to this test's dir so concurrent test
+    // workers don't race on a shared on-disk registry (and never touch ./data).
+    prevDataDir = process.env.MOLLY_DATA_DIR;
+    process.env.MOLLY_DATA_DIR = testDir;
     await skillRegistry.clear();
   });
 
   afterEach(async () => {
     await rm(testDir, { recursive: true, force: true });
+    if (prevDataDir === undefined) delete process.env.MOLLY_DATA_DIR;
+    else process.env.MOLLY_DATA_DIR = prevDataDir;
   });
 
   describe('loadSkills', () => {

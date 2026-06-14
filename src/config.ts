@@ -29,7 +29,17 @@ export type Config = {
   model: string;
   availableModels: string[];
   maxTurns: number;
+  /**
+   * Runtime/state root: sessions, memory, skills (+registry), uploads, bills,
+   * workflow transcripts, co-copilot, research. User-configurable so runtime
+   * artifacts can live outside the repo. Defaults to ./data.
+   */
   dataDir: string;
+  /**
+   * Config root: routing.json and agents/*.md — repo-committed config the dev
+   * edits. Stays in the project by default (./data) even when dataDir moves out.
+   */
+  configDir: string;
   langfuse?: {
     enabled: boolean;
     publicKey?: string;
@@ -53,9 +63,31 @@ export type Config = {
   toolEnv?: Record<string, string>;
   /** User-defined MCP servers (stdio/http/sse), merged into the SDK mcpServers map. Independent from Claude's config. */
   mcpServers?: Record<string, UserMcpServerConfig>;
+  /** Co-Copilot mode: background analysis of the main session into structured experiences. */
+  coCopilot?: {
+    enabled: boolean;
+    intervalMs: number;
+    /** Extraction model; defaults to memory.summarizationModel / aliyun/qwen3.6-plus at call site. */
+    model?: string;
+    /** Main-session alias to analyze; empty = most-recently-active non-co-copilot session. */
+    targetSession?: string;
+    minNewTurns: number;
+    summarizeOnPromote: boolean;
+    /** Co-copilot-only skill names; empty = load all skills under .molly/co-copilot/skills. */
+    skills?: string[];
+    /** Co-copilot-only MCP servers (independent from the main session's set). */
+    mcpServers?: Record<string, UserMcpServerConfig>;
+  };
 };
 
 type MollySettings = {
+  /**
+   * Runtime/state root override (sessions, memory, skills, uploads, …).
+   * Absolute or relative to cwd. Empty string = unset (falls back to default).
+   */
+  dataDir?: string;
+  /** Config root override (routing.json, agents/). Empty string = unset. */
+  configDir?: string;
   model?: {
     default?: string;
     available?: string[];
@@ -93,6 +125,17 @@ type MollySettings = {
   toolEnv?: Record<string, string>;
   /** User-defined MCP servers (stdio/http/sse). Parsed + validated into Config.mcpServers. */
   mcpServers?: Record<string, UserMcpServerConfig>;
+  /** Co-Copilot mode settings. */
+  coCopilot?: {
+    enabled?: boolean;
+    intervalMs?: number;
+    model?: string;
+    targetSession?: string;
+    minNewTurns?: number;
+    summarizeOnPromote?: boolean;
+    skills?: string[];
+    mcpServers?: Record<string, UserMcpServerConfig>;
+  };
 };
 
 function loadMollySettings(): MollySettings {
@@ -116,6 +159,40 @@ function requireEnv(name: string): string {
     throw new Error(`Missing required environment variable: ${name}`);
   }
   return value;
+}
+
+/** Treat empty/whitespace-only strings as unset. */
+function firstNonEmpty(...vals: Array<string | undefined>): string | undefined {
+  for (const v of vals) {
+    if (typeof v === "string" && v.trim() !== "") return v;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve the runtime/state root (dataDir) WITHOUT requiring auth config.
+ * Priority: settings.dataDir > MOLLY_DATA_DIR > ./data.
+ *
+ * Exported so skill modules (registry/installer/providers) can locate the
+ * skills directory without depending on a fully-loaded Config (which needs
+ * auth + DingTalk credentials).
+ */
+export function resolveDataDir(): string {
+  const settings = loadMollySettings();
+  return resolve(
+    firstNonEmpty(settings.dataDir, process.env.MOLLY_DATA_DIR) ?? "./data",
+  );
+}
+
+/**
+ * Resolve the config root (routing.json, agents/). Defaults to repo ./data.
+ * Priority: settings.configDir > MOLLY_CONFIG_DIR > ./data.
+ */
+export function resolveConfigDir(): string {
+  const settings = loadMollySettings();
+  return resolve(
+    firstNonEmpty(settings.configDir, process.env.MOLLY_CONFIG_DIR) ?? "./data",
+  );
 }
 
 /**
@@ -228,7 +305,8 @@ export function loadConfig(): Config {
     model,
     availableModels,
     maxTurns: parseInt(process.env.MOLLY_MAX_TURNS || "200", 10),
-    dataDir: resolve(process.env.MOLLY_DATA_DIR || "./data"),
+    dataDir: resolveDataDir(),
+    configDir: resolveConfigDir(),
     langfuse: settings.langfuse ? {
       enabled: settings.langfuse.enabled ?? false,
       publicKey: settings.langfuse.publicKey !== undefined
@@ -254,5 +332,15 @@ export function loadConfig(): Config {
     } : undefined,
     toolEnv: settings.toolEnv,
     mcpServers: parseMcpServers(settings.mcpServers),
+    coCopilot: settings.coCopilot ? {
+      enabled: settings.coCopilot.enabled ?? false,
+      intervalMs: settings.coCopilot.intervalMs ?? 1_800_000,
+      model: settings.coCopilot.model,
+      targetSession: settings.coCopilot.targetSession,
+      minNewTurns: settings.coCopilot.minNewTurns ?? 4,
+      summarizeOnPromote: settings.coCopilot.summarizeOnPromote ?? true,
+      skills: settings.coCopilot.skills,
+      mcpServers: parseMcpServers(settings.coCopilot.mcpServers),
+    } : undefined,
   };
 }

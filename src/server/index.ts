@@ -10,6 +10,8 @@ import { queryExecutor } from "./query-executor.js";
 import { CredentialStore } from "./auth/credential-store.js";
 import { authMiddleware } from "./auth/middleware.js";
 import { TokenWatcher } from "./auth/token-watcher.js";
+import { CoCopilotScheduler } from "../features/co-copilot/server/scheduler.js";
+import { CO_COPILOT_ALIAS } from "../features/co-copilot/protocol.js";
 
 const SERVER_VERSION = "0.2.0";
 const PORT = parseInt(process.env.MOLLY_SERVER_PORT || "7890", 10);
@@ -23,7 +25,7 @@ if (process.argv.includes("--stop")) {
     let headers: Record<string, string> = {};
     try {
       const config = loadConfig();
-      const credentialsPath = join(config.dataDir, "..", ".molly", "credentials.json");
+      const credentialsPath = join(process.cwd(), ".molly", "credentials.json");
       const { store } = CredentialStore.loadOrCreate(credentialsPath);
       const now = Date.now();
       const tok = store
@@ -65,10 +67,11 @@ async function main() {
   const state = {
     currentModel: config.model,
     availableModels: config.availableModels,
+    dataDir: config.dataDir,
   };
 
   // Initialize credential store
-  const credentialsPath = join(config.dataDir, "..", ".molly", "credentials.json");
+  const credentialsPath = join(process.cwd(), ".molly", "credentials.json");
   const { store: credentialStore, initialToken } = CredentialStore.loadOrCreate(credentialsPath);
 
   if (initialToken) {
@@ -131,10 +134,24 @@ async function main() {
   // Start token expiration watcher (background interval)
   tokenWatcher.start();
 
+  // Ensure the dedicated co-copilot session exists (joinable immediately).
+  await sessionManager.createSession(CO_COPILOT_ALIAS);
+
+  // Start the co-copilot background analyzer if enabled.
+  let coCopilotScheduler: CoCopilotScheduler | null = null;
+  if (config.coCopilot?.enabled) {
+    coCopilotScheduler = new CoCopilotScheduler(config.coCopilot.intervalMs);
+    coCopilotScheduler.start();
+    console.log(
+      `🤝 Co-Copilot analyzer started (every ${Math.round(config.coCopilot.intervalMs / 60000)}min)`,
+    );
+  }
+
   // Graceful shutdown
   process.on("SIGINT", async () => {
     console.log("\nShutting down server...");
     tokenWatcher.stop();
+    coCopilotScheduler?.stop();
     wss.close();
     server.close();
     await sessionManager.cleanup();

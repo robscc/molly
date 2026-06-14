@@ -36,11 +36,11 @@ export async function buildAgentOptions(params: BuildOptionsParams): Promise<Opt
 
   let prompt = systemPrompt;
   if (!prompt && conversationId) {
-    const agentName = await resolveAgentName(config.dataDir, conversationId);
-    prompt = await loadAgentPrompt(config.dataDir, agentName);
+    const agentName = await resolveAgentName(config.configDir, conversationId);
+    prompt = await loadAgentPrompt(config.configDir, agentName);
   }
   if (!prompt) {
-    prompt = await loadAgentPrompt(config.dataDir, "default");
+    prompt = await loadAgentPrompt(config.configDir, "default");
   }
 
   const publicMemory = await readPublicMemory(config.dataDir);

@@ -1,6 +1,7 @@
 import { writeFile, mkdir, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { resolveDataDir } from "../config.js";
 import { parseSource } from "./source-parser.js";
 import { providerRegistry } from "./providers/index.js";
 import { skillRegistry } from "./registry.js";
@@ -8,7 +9,10 @@ import { resolveDependencies } from "./resolver.js";
 import type { InstalledSkill, ProviderId, SkillListItem } from "./types.js";
 import { ProviderError, SkillNotFoundError } from "./providers/types.js";
 
-const INSTALL_DIR = ".molly/skills";
+/** Skills install directory under the runtime dataDir (resolved lazily). */
+function installDir(): string {
+  return join(resolveDataDir(), "skills");
+}
 
 /**
  * Default repositories to search for skills.
@@ -89,7 +93,7 @@ export async function installSkill(source: string, version?: string): Promise<In
   const downloaded = await provider.download(parsed, version);
 
   // Install to local directory
-  const installPath = join(INSTALL_DIR, manifest.name);
+  const installPath = join(installDir(), manifest.name);
   await installFiles(installPath, downloaded.files);
 
   // Register in registry

@@ -13,6 +13,8 @@ import { AskUserQuestion } from "./components/AskUserQuestion.js";
 import { PlanReview } from "../features/workflow/client/PlanReview.js";
 import { WorkflowProgress } from "../features/workflow/client/WorkflowProgress.js";
 import { registerWorkflowFeature } from "../features/workflow/index.js";
+import { registerCoCopilotFeature } from "../features/co-copilot/index.js";
+import { exitCoCopilot } from "../features/co-copilot/client/switch.js";
 import type { Message, ToolDisplayMode } from "./types.js";
 import type { UserQuestionRequest } from "../shared/protocol.js";
 import type { WorkflowPlan, WorkflowStep } from "../features/workflow/protocol.js";
@@ -27,6 +29,7 @@ import { useServerMessages } from "./hooks/useServerMessages.js";
 
 // Register feature commands (idempotent) at module load.
 registerWorkflowFeature();
+registerCoCopilotFeature();
 
 interface SubtopicProgress {
   subtopic: string;
@@ -43,9 +46,13 @@ interface ResearchState {
 
 interface State {
   messages: Message[];
+  /** Submitted inputs (messages AND slash commands) for ↑/↓ recall. Client-local, chronological. */
+  inputHistory: string[];
   isProcessing: boolean;
   currentModel: string;
   availableModels: string[];
+  /** Runtime dataDir from the server (config_update); used for uploads path. */
+  dataDir: string;
   sessionAlias: string;
   sessionId: string;
   clientId: string;
@@ -54,7 +61,6 @@ interface State {
   outputTokens: number;
   cacheCreationTokens: number;
   cacheReadTokens: number;
-  totalCost: number;
   toolMode: ToolDisplayMode;
   connectionStatus: ConnectionStatus;
   research: ResearchState;
@@ -65,10 +71,13 @@ interface State {
   workflowActive: boolean;
   workflowBatches: string[][];
   workflowOutputs: Record<string, string>;
+  coCopilotMode: boolean;
+  previousSessionAlias: string | null;
 }
 
 type Action =
   | { type: "ADD_MESSAGE"; message: Message }
+  | { type: "ADD_INPUT_HISTORY"; input: string }
   | { type: "UPDATE_MESSAGE"; id: string; content: string }
   | { type: "UPDATE_TOOL_MESSAGE"; toolId: string; toolOutput: string }
   | { type: "CLEAR_MESSAGES" }
@@ -76,8 +85,9 @@ type Action =
   | { type: "STOP_STREAM"; id: string }
   | { type: "SET_MODEL"; currentModel: string }
   | { type: "SET_AVAILABLE_MODELS"; availableModels: string[] }
+  | { type: "SET_DATA_DIR"; dataDir: string }
   | { type: "SET_SESSION_INFO"; sessionAlias: string; sessionId: string; clientId: string; isSpectator: boolean }
-  | { type: "SET_USAGE"; inputTokens: number; outputTokens: number; cacheCreationTokens: number; cacheReadTokens: number; totalCost: number; partial?: boolean }
+  | { type: "SET_USAGE"; inputTokens: number; outputTokens: number; cacheCreationTokens: number; cacheReadTokens: number; partial?: boolean }
   | { type: "SET_TOOL_MODE"; toolMode: ToolDisplayMode }
   | { type: "SET_CONNECTION_STATUS"; connectionStatus: ConnectionStatus }
   | { type: "SET_RESEARCH_PHASE"; phase: ResearchPhaseName; progress: string }
@@ -89,7 +99,9 @@ type Action =
   | { type: "SET_PENDING_PLAN"; plan: WorkflowPlan | null }
   | { type: "UPSERT_WORKFLOW_STEP"; step: WorkflowStep }
   | { type: "APPEND_WORKFLOW_OUTPUT"; stepId: string; delta: string }
-  | { type: "RESET_WORKFLOW" };
+  | { type: "RESET_WORKFLOW" }
+  | { type: "ENTER_COCOPILOT"; previousAlias: string }
+  | { type: "EXIT_COCOPILOT" };
 
 const INITIAL_RESEARCH: ResearchState = {
   active: false,
@@ -103,6 +115,13 @@ function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "ADD_MESSAGE":
       return { ...state, messages: [...state.messages, action.message] };
+    case "ADD_INPUT_HISTORY": {
+      const input = action.input;
+      // Skip empties and consecutive duplicates (bash ignoredups-style).
+      if (!input.trim()) return state;
+      if (state.inputHistory[state.inputHistory.length - 1] === input) return state;
+      return { ...state, inputHistory: [...state.inputHistory, input] };
+    }
     case "UPDATE_MESSAGE":
       return {
         ...state,
@@ -120,7 +139,9 @@ function reducer(state: State, action: Action): State {
         ),
       };
     case "CLEAR_MESSAGES":
-      return { ...state, messages: [] };
+      // Reset recall history alongside the transcript. On session switches the
+      // following `session_history` re-seeds it; on `/clear` it intentionally resets.
+      return { ...state, messages: [], inputHistory: [] };
     case "STOP_STREAM":
       return {
         ...state,
@@ -134,6 +155,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, currentModel: action.currentModel };
     case "SET_AVAILABLE_MODELS":
       return { ...state, availableModels: action.availableModels };
+    case "SET_DATA_DIR":
+      return { ...state, dataDir: action.dataDir };
     case "SET_SESSION_INFO":
       return {
         ...state,
@@ -149,8 +172,6 @@ function reducer(state: State, action: Action): State {
         outputTokens: action.outputTokens,
         cacheCreationTokens: action.cacheCreationTokens,
         cacheReadTokens: action.cacheReadTokens,
-        // Partial (streaming) frames carry no cost yet — keep last known cost.
-        totalCost: action.partial ? state.totalCost : action.totalCost,
       };
     case "SET_TOOL_MODE":
       return { ...state, toolMode: action.toolMode };
@@ -190,6 +211,10 @@ function reducer(state: State, action: Action): State {
     }
     case "RESET_WORKFLOW":
       return { ...state, workflowSteps: [], workflowActive: false, workflowBatches: [], workflowOutputs: {} };
+    case "ENTER_COCOPILOT":
+      return { ...state, coCopilotMode: true, previousSessionAlias: action.previousAlias };
+    case "EXIT_COCOPILOT":
+      return { ...state, coCopilotMode: false, previousSessionAlias: null };
     case "APPEND_WORKFLOW_OUTPUT": {
       const prev = state.workflowOutputs[action.stepId] ?? "";
       // Cap per-step buffer to keep the panel light.
@@ -210,9 +235,11 @@ interface AppProps {
 export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps) {
   const [state, dispatch] = useReducer(reducer, {
     messages: [],
+    inputHistory: [],
     isProcessing: false,
     currentModel: "",
     availableModels: [],
+    dataDir: process.env.MOLLY_DATA_DIR || join(process.cwd(), "data"),
     sessionAlias: initialSessionAlias,
     sessionId: "",
     clientId: initialClientId,
@@ -221,7 +248,6 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
     outputTokens: 0,
     cacheCreationTokens: 0,
     cacheReadTokens: 0,
-    totalCost: 0,
     toolMode: "compact",
     connectionStatus: wsClient.getStatus(),
     research: INITIAL_RESEARCH,
@@ -232,13 +258,17 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
     workflowActive: false,
     workflowBatches: [],
     workflowOutputs: {},
+    coCopilotMode: false,
+    previousSessionAlias: null,
   });
 
   // ─── Image attachments ───
   const attachmentsRef = useRef<AttachedImage[]>([]);
   const [, setAttachmentsVersion] = React.useState(0);
   const attachments = attachmentsRef.current;
-  const dataDir = process.env.MOLLY_DATA_DIR || join(process.cwd(), "data");
+  // Resolved by the server (config_update) so client uploads land in the same
+  // dataDir the agent reads from. Falls back to the cwd default until received.
+  const dataDir = state.dataDir;
 
   const addAttachment = (img: AttachedImage) => {
     attachmentsRef.current = [...attachmentsRef.current, img];
@@ -344,10 +374,28 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
     [wsClient, state.pendingPlan],
   );
 
-  // ─── Dashboard toggle (Ctrl+P) ───
+  // ─── Dashboard toggle (Ctrl+P) + co-copilot exit (Esc) ───
   useInput((input, key) => {
     if (key.ctrl && input.toLowerCase() === "p") {
       dispatch({ type: "SET_DASHBOARD", show: !state.showDashboard });
+      return;
+    }
+    // Esc returns from the co-copilot session to the main session, but only
+    // when idle (don't steal Esc from pending question/plan or in-flight input).
+    if (
+      key.escape &&
+      state.coCopilotMode &&
+      !state.showDashboard &&
+      !state.isProcessing &&
+      !state.pendingQuestion &&
+      !state.pendingPlan
+    ) {
+      exitCoCopilot(
+        wsClient,
+        dispatch as (action: { type: string; [key: string]: unknown }) => void,
+        state.previousSessionAlias,
+        state.sessionId,
+      );
     }
   });
 
@@ -359,6 +407,11 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
   // ─── Submit handler ───
   const handleSubmit = useCallback(
     async (input: string) => {
+      // Record into ↑/↓ recall history first — covers both slash commands and
+      // plain messages. Commands return early below and never reach state.messages,
+      // so this dedicated history is the only place they get captured.
+      dispatch({ type: "ADD_INPUT_HISTORY", input });
+
       // Slash commands
       if (input.startsWith("/")) {
         const [command, ...args] = input.slice(1).split(" ");
@@ -375,6 +428,8 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
             availableModels: state.availableModels,
             toolMode: state.toolMode,
             clientId: state.clientId,
+            coCopilotMode: state.coCopilotMode,
+            previousSessionAlias: state.previousSessionAlias,
           },
           handlePaste,
           addAttachment,
@@ -450,11 +505,9 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
     return groups;
   }, [state.messages]);
 
-  // Derive input history (user messages, excluding slash commands) for ↑ arrow navigation
-  const inputHistory = useMemo(
-    () => state.messages.filter((m) => m.role === "user" && !m.content.startsWith("/")).map((m) => m.content),
-    [state.messages],
-  );
+  // Input history for ↑/↓ recall — includes both messages and slash commands,
+  // captured on submit (see handleSubmit) and seeded from session_history on join.
+  const inputHistory = state.inputHistory;
 
   return (
     <Box flexDirection="column" height="100%">
@@ -516,8 +569,8 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
             outputTokens={state.outputTokens}
             cacheCreationTokens={state.cacheCreationTokens}
             cacheReadTokens={state.cacheReadTokens}
-            totalCost={state.totalCost}
             connectionStatus={state.connectionStatus}
+            coCopilotMode={state.coCopilotMode}
           />
           <InputPrompt
             onSubmit={handleSubmit}

@@ -13,6 +13,8 @@ import { wrapUserInput, wrapContextSection, sanitizeForMemory } from "../../secu
 import { askUserQuestion } from "../../server/ask-user-manager.js";
 import type { Question } from "../../shared/protocol.js";
 import { WORKFLOW_AGENTS } from "../../features/workflow/server/agents.js";
+import { loadCoCopilotSkills } from "../../features/co-copilot/server/skills.js";
+import { createCoCopilotTools } from "../../features/co-copilot/server/tools.js";
 
 /**
  * Load custom tool environment variables from molly.config.json.
@@ -33,6 +35,7 @@ function loadToolEnvFromPipelineConfig(): Record<string, string> {
 
 const buildOptions: ContextHook = async (state) => {
   const { config, sendFn, conversationId, agentPrompt, publicMemory, modelOverride, wikiContext } = state;
+  const isCoCopilot = state.profile === "co-copilot";
   // Strip context window markers (e.g., "[1M]") before passing to SDK.
   // These are hints for the analyzer, not part of the actual model name.
   const model = (modelOverride || config.model).replace(/\[\d+[MmKk]\]/g, "");
@@ -55,14 +58,25 @@ const buildOptions: ContextHook = async (state) => {
     systemPrompt += `\n\n${wrapContextSection("injected_wiki", wikiContext)}`;
   }
 
-  // Load enabled skills
-  const skillPaths = await loadSkills();
-  const skills = skillPaths.length > 0 ? skillPaths : ("all" as const);
-  console.log(`\u{1F3AF} Passing ${Array.isArray(skills) ? skillPaths.length : "all"} skill(s) to SDK`);
+  // Load skills. The co-copilot profile uses its OWN dedicated skill set
+  // (.molly/co-copilot/skills) and never the global registry, keeping the main
+  // session's skills isolated.
+  let skills: string[] | "all";
+  let skillContents: Map<string, string>;
+  if (isCoCopilot) {
+    const coSkills = await loadCoCopilotSkills(config);
+    skills = coSkills.paths;
+    skillContents = coSkills.contents;
+    console.log(`\u{1F3AF} [co-copilot] ${coSkills.paths.length} dedicated skill(s)`);
+  } else {
+    const skillPaths = await loadSkills();
+    skills = skillPaths.length > 0 ? skillPaths : ("all" as const);
+    console.log(`\u{1F3AF} Passing ${Array.isArray(skills) ? skillPaths.length : "all"} skill(s) to SDK`);
+    skillContents = await loadAllSkillContents();
+  }
 
   // Also inject skill contents directly into system prompt for models that
   // don't support the SDK's skills option (e.g., non-Claude models via proxy)
-  const skillContents = await loadAllSkillContents();
   if (skillContents.size > 0) {
     const skillSections: string[] = [];
     for (const [name, content] of skillContents) {
@@ -105,40 +119,57 @@ const buildOptions: ContextHook = async (state) => {
   const sdkSessionPath = join(sdkSessionsDir, sanitizedCwd, `${sessionId}.jsonl`);
   const shouldResume = existsSync(sdkSessionPath);
 
-  // Build MCP servers map
-  const mcpServers: Record<string, McpServerConfig> = {
-    "dingtalk-docs": {
-      command: "npx",
-      args: ["-y", "@anthropic-ai/dingtalk-docs-mcp"],
-      env: {
-        DINGTALK_APP_KEY: config.dingtalkAppKey,
-        DINGTALK_APP_SECRET: config.dingtalkAppSecret,
-      },
-    },
-    "molly-tools": mollyTools,
-  };
-
-  // Add Aliyun Bailian WebSearch MCP (always available as default search)
-  if (config.webSearch?.apiToken) {
-    mcpServers["WebSearch"] = {
-      type: "http",
-      url: "https://dashscope.aliyuncs.com/api/v1/mcps/WebSearch/mcp",
-      headers: {
-        "Authorization": `Bearer ${config.webSearch.apiToken}`,
-      },
+  // Build MCP servers map. The co-copilot profile gets an independent subset:
+  // molly-tools + its own co-copilot-tools + any coCopilot.mcpServers, and does
+  // NOT inherit the main session's dingtalk-docs / WebSearch / user servers.
+  let mcpServers: Record<string, McpServerConfig>;
+  if (isCoCopilot) {
+    mcpServers = {
+      "molly-tools": mollyTools,
+      "co-copilot-tools": createCoCopilotTools(),
     };
-  }
-
-  // Merge user-defined MCP servers from .molly/settings.json. These are
-  // independent from Claude's config. A user entry may override a built-in by
-  // name (e.g. "dingtalk-docs"); "molly-tools" is reserved for the in-process
-  // tool instance and cannot be overridden.
-  for (const [name, serverCfg] of Object.entries(config.mcpServers ?? {})) {
-    if (name === "molly-tools") {
-      console.warn(`[mcp] Ignoring user MCP server "molly-tools": reserved name`);
-      continue;
+    for (const [name, serverCfg] of Object.entries(config.coCopilot?.mcpServers ?? {})) {
+      if (name === "molly-tools" || name === "co-copilot-tools") {
+        console.warn(`[mcp] Ignoring co-copilot MCP server "${name}": reserved name`);
+        continue;
+      }
+      mcpServers[name] = serverCfg;
     }
-    mcpServers[name] = serverCfg;
+  } else {
+    mcpServers = {
+      "dingtalk-docs": {
+        command: "npx",
+        args: ["-y", "@anthropic-ai/dingtalk-docs-mcp"],
+        env: {
+          DINGTALK_APP_KEY: config.dingtalkAppKey,
+          DINGTALK_APP_SECRET: config.dingtalkAppSecret,
+        },
+      },
+      "molly-tools": mollyTools,
+    };
+
+    // Add Aliyun Bailian WebSearch MCP (always available as default search)
+    if (config.webSearch?.apiToken) {
+      mcpServers["WebSearch"] = {
+        type: "http",
+        url: "https://dashscope.aliyuncs.com/api/v1/mcps/WebSearch/mcp",
+        headers: {
+          "Authorization": `Bearer ${config.webSearch.apiToken}`,
+        },
+      };
+    }
+
+    // Merge user-defined MCP servers from .molly/settings.json. These are
+    // independent from Claude's config. A user entry may override a built-in by
+    // name (e.g. "dingtalk-docs"); "molly-tools" is reserved for the in-process
+    // tool instance and cannot be overridden.
+    for (const [name, serverCfg] of Object.entries(config.mcpServers ?? {})) {
+      if (name === "molly-tools") {
+        console.warn(`[mcp] Ignoring user MCP server "molly-tools": reserved name`);
+        continue;
+      }
+      mcpServers[name] = serverCfg;
+    }
   }
   console.log(`\u{1F50C} ${Object.keys(mcpServers).length} MCP server(s): ${Object.keys(mcpServers).join(", ")}`);
 

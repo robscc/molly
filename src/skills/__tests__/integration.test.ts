@@ -22,10 +22,13 @@ import { initializeProviders, providerRegistry } from '../providers/index.js';
  */
 describe('Integration Tests - Real Skills', () => {
   let testDir: string;
+  let prevDataDir: string | undefined;
 
   beforeEach(async () => {
-    testDir = join(tmpdir(), `molly-integration-test-${Date.now()}`);
+    testDir = join(tmpdir(), `molly-integration-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     await mkdir(testDir, { recursive: true });
+    prevDataDir = process.env.MOLLY_DATA_DIR;
+    process.env.MOLLY_DATA_DIR = testDir;
     await skillRegistry.clear();
     await initializeProviders();
   });
@@ -35,6 +38,8 @@ describe('Integration Tests - Real Skills', () => {
     if (existsSync(testDir)) {
       await rm(testDir, { recursive: true, force: true });
     }
+    if (prevDataDir === undefined) delete process.env.MOLLY_DATA_DIR;
+    else process.env.MOLLY_DATA_DIR = prevDataDir;
   });
 
   describe('SkillSh Provider - GitHub Integration', () => {

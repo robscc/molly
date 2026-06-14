@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Box, Text, useInput } from "ink";
 import { authFetch } from "../auth.js";
+import type { CoCopilotOverview } from "../../features/co-copilot/protocol.js";
 
 interface DashboardProps {
   sessionId: string;
@@ -25,7 +26,7 @@ interface DashboardData {
     totalEstimated: number;
     usagePercent: number;
     suggestions: string[];
-    lastUsage?: { inputTokens: number; outputTokens: number; cost: number };
+    lastUsage?: { inputTokens: number; outputTokens: number };
   };
   wiki: {
     enabled: boolean;
@@ -52,7 +53,6 @@ interface DashboardData {
     outputTokens: number;
     cacheCreationTokens: number;
     cacheReadTokens: number;
-    cost: number;
     model: string;
   }>;
   globalStats: {
@@ -61,7 +61,6 @@ interface DashboardData {
     totalOutputTokens: number;
     totalCacheCreationTokens: number;
     totalCacheReadTokens: number;
-    totalCost: number;
     sessionCount: number;
   };
   workflow?: {
@@ -116,6 +115,7 @@ interface DashboardData {
     hasLiveStatus: boolean;
     timestamp: number | null;
   };
+  coCopilot?: CoCopilotOverview | null;
   timestamp: number;
 }
 
@@ -125,6 +125,7 @@ const TABS = [
   { id: "wiki", label: "Wiki", icon: "📚" },
   { id: "workflow", label: "Workflow", icon: "🧭" },
   { id: "mcp", label: "MCP", icon: "🔌" },
+  { id: "cocopilot", label: "Co-Copilot", icon: "🤝" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -136,12 +137,6 @@ function fmt(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
   return String(n);
-}
-
-/** Format cost */
-function fmtCost(n: number): string {
-  if (n < 0.0001) return "$0.0000";
-  return `$${n.toFixed(4)}`;
 }
 
 /** Format relative time */
@@ -209,6 +204,7 @@ export function Dashboard({ sessionId, sessionAlias, currentModel, onClose }: Da
     if (input === "3") setActiveTab("wiki");
     if (input === "4") setActiveTab("workflow");
     if (input === "5") setActiveTab("mcp");
+    if (input === "6") setActiveTab("cocopilot");
     if (input === "r") fetchData();
   });
 
@@ -281,6 +277,7 @@ export function Dashboard({ sessionId, sessionAlias, currentModel, onClose }: Da
         {data && activeTab === "wiki" && <WikiTab data={data} />}
         {data && activeTab === "workflow" && <WorkflowTab data={data} />}
         {data && activeTab === "mcp" && <McpTab data={data} />}
+        {data && activeTab === "cocopilot" && <CoCopilotTab data={data} />}
       </Box>
 
       {/* Footer */}
@@ -333,10 +330,6 @@ function UsageTab({ data }: { data: DashboardData }) {
               <Text color="gray" dimColor>↑ write</Text>
             </Box>
             <Box>
-              <Text color="gray" dimColor>Total cost:      </Text>
-              <Text color="yellow" bold>{fmtCost(globalStats.totalCost)}</Text>
-            </Box>
-            <Box>
               <Text color="gray" dimColor>Active sessions: </Text>
               <Text color="white">{globalStats.sessionCount}</Text>
             </Box>
@@ -375,7 +368,6 @@ function UsageTab({ data }: { data: DashboardData }) {
                     <Text color="blue">{"█".repeat(outFilled)}</Text>
                     <Text color="gray" dimColor>{"░".repeat(empty)}</Text>
                     <Text dimColor> {fmt(total)}</Text>
-                    <Text color="yellow" dimColor> {fmtCost(entry.cost)}</Text>
                   </Box>
                 );
               })}
@@ -400,8 +392,6 @@ function UsageTab({ data }: { data: DashboardData }) {
               <Text color="green">{fmt(data.context.lastUsage.inputTokens)}</Text>
               <Text dimColor> → Output: </Text>
               <Text color="blue">{fmt(data.context.lastUsage.outputTokens)}</Text>
-              <Text dimColor> | Cost: </Text>
-              <Text color="yellow">{fmtCost(data.context.lastUsage.cost)}</Text>
             </Box>
           </Box>
         </Box>
@@ -817,6 +807,110 @@ function McpTab({ data }: { data: DashboardData }) {
               </Box>
             ))}
           </Box>
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
+// ─── Tab 6: Co-Copilot ─────────────────────────────────────────────────────────
+
+const KIND_ICON: Record<string, string> = {
+  error: "🐞",
+  knowledge: "📌",
+  topic: "🔭",
+  todo: "✅",
+};
+
+function CoCopilotTab({ data }: { data: DashboardData }) {
+  const co = data.coCopilot;
+  if (!co) {
+    return (
+      <Box flexDirection="column">
+        <Box borderStyle="single" borderColor="gray" paddingX={1}>
+          <Box flexDirection="column">
+            <Text color="gray" bold>🤝 Co-Copilot</Text>
+            <Box marginTop={1}>
+              <Text dimColor>
+                暂无数据。用 /co-copilot analyze 分析主会话,或在 .molly/settings.json 开启 coCopilot.enabled。
+              </Text>
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+    );
+  }
+
+  const k = co.countsByKind;
+  return (
+    <Box flexDirection="column">
+      {/* Overview */}
+      <Box borderStyle="single" borderColor="magenta" paddingX={1}>
+        <Box flexDirection="column" flexGrow={1}>
+          <Text color="magenta" bold>Co-Copilot 概览</Text>
+          <Box marginTop={1} flexDirection="column">
+            <Box>
+              <Text color="gray" dimColor>经验:    </Text>
+              <Text color="white">🐞 {k.error || 0}  📌 {k.knowledge || 0}  🔭 {k.topic || 0}  ✅ {k.todo || 0}</Text>
+            </Box>
+            <Box>
+              <Text color="gray" dimColor>待审核:  </Text>
+              <Text color={co.pending > 0 ? "yellow" : "green"} bold>{co.pending}</Text>
+              <Text color="gray" dimColor> (用 /co-copilot review 查看)</Text>
+            </Box>
+            <Box>
+              <Text color="gray" dimColor>调度器:  </Text>
+              <Text color={co.schedulerEnabled ? "green" : "gray"}>{co.schedulerEnabled ? "开" : "关"}</Text>
+              <Text color="gray" dimColor> · 每 {Math.round(co.intervalMs / 60000)}min</Text>
+            </Box>
+            <Box>
+              <Text color="gray" dimColor>主会话:  </Text>
+              <Text color="cyan">{co.targetSession ?? "(无)"}</Text>
+            </Box>
+            <Box>
+              <Text color="gray" dimColor>上次分析:</Text>
+              <Text color="gray"> {co.lastAnalysisAt ? fmtTime(co.lastAnalysisAt) : "从未"}</Text>
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+
+      {/* Open todos */}
+      <Box borderStyle="single" borderColor="yellow" paddingX={1} marginTop={1}>
+        <Box flexDirection="column" flexGrow={1}>
+          <Text color="yellow" bold>待办 ({co.openTodos.length})</Text>
+          {co.openTodos.length === 0 ? (
+            <Box marginTop={1}><Text dimColor italic>无未完成待办。</Text></Box>
+          ) : (
+            <Box flexDirection="column" marginTop={1}>
+              {co.openTodos.slice(0, 8).map((t) => (
+                <Text key={t.id} color="white">{"  "}✅ {t.title}</Text>
+              ))}
+            </Box>
+          )}
+        </Box>
+      </Box>
+
+      {/* Recent experiences */}
+      <Box borderStyle="single" borderColor="gray" paddingX={1} marginTop={1}>
+        <Box flexDirection="column" flexGrow={1}>
+          <Text color="white" bold>最近经验</Text>
+          {co.recent.length === 0 ? (
+            <Box marginTop={1}><Text dimColor italic>暂无经验。</Text></Box>
+          ) : (
+            <Box flexDirection="column" marginTop={1}>
+              {co.recent.slice(0, 10).map((e) => (
+                <Box key={e.id}>
+                  <Text>{KIND_ICON[e.kind] ?? "•"} </Text>
+                  <Text color="gray" dimColor>{e.id.slice(0, 8)} </Text>
+                  <Text color={e.status === "pending" ? "yellow" : e.status === "promoted" ? "green" : "white"}>
+                    {e.title.slice(0, 60)}
+                  </Text>
+                  <Text color="gray" dimColor> [{e.status}]</Text>
+                </Box>
+              ))}
+            </Box>
+          )}
         </Box>
       </Box>
     </Box>

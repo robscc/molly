@@ -51,6 +51,7 @@ export async function runPipeline(params: {
   modelOverride?: string;
   prompt?: string;
   workflowPhase?: "executing";
+  profile?: "co-copilot";
 }): Promise<{ options: Options; sessionId: string }> {
   const pipelineConfig = await loadPipelineConfig();
 
@@ -62,6 +63,7 @@ export async function runPipeline(params: {
     modelOverride: params.modelOverride,
     prompt: params.prompt,
     workflowPhase: params.workflowPhase,
+    profile: params.profile,
     agentName: "",
     agentPrompt: "",
     publicMemory: "",

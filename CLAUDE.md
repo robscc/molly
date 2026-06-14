@@ -144,6 +144,11 @@ Molly uses a **Server-Client architecture** where the server handles all core lo
 │  │ Memory       │  │ SDK Query    │  │ Langfuse         │     │
 │  │ Store        │  │ Executor     │  │ Observer         │     │
 │  └──────────────┘  └──────────────┘  └──────────────────┘     │
+│                                                                 │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐     │
+│  │ Co-Copilot   │  │ Experience   │  │ Review & Promote │     │
+│  │ Analyzer     │  │ Store        │  │ → public.md      │     │
+│  └──────────────┘  └──────────────┘  └──────────────────┘     │
 └─────────────────────────────────────────────────────────────────┘
         ▲               ▲               ▲
         │ HTTP/WS       │ HTTP/WS       │ HTTP/WS
@@ -280,6 +285,7 @@ REST API routes are split into focused modules, composed by `routes/index.ts`:
 | `routes/wiki.ts` | All `/api/wiki/*` endpoints (search, list, stats, index, ingest, build, graph, backlinks, orphans, suggestions, history, diff) |
 | `routes/mcp.ts` | `/api/mcp` — MCP server list (built-in + user) with live status + tool counts |
 | `routes/dashboard.ts` | `/api/dashboard` — aggregated metrics (usage, context, wiki, mcp stats) |
+| `routes/co-copilot.ts` | `/api/co-copilot/*` — overview, manual analyze, experience list, promote/dismiss |
 | `routes/auth.ts` | Token management + login endpoints |
 
 **Adding a new route group:** Create `routes/my-group.ts` exporting `registerMyGroupRoutes(app)`, then call it from `routes/index.ts`.

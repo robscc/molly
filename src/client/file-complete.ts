@@ -24,7 +24,32 @@ const MAX_RESULTS = 20;
  *          Directories carry a trailing "/" and `keepOpen: true` so the menu
  *          stays open for further drilling.
  */
-export async function listPathCompletions(token: string): Promise<CompletionItem[]> {
+export async function listPathCompletions(
+  token: string,
+  baseCwd: string = process.cwd(),
+): Promise<CompletionItem[]> {
+  return listCompletions(token, baseCwd, false);
+}
+
+/**
+ * List DIRECTORY completions for a "/cd" argument. Same drilling behavior as
+ * {@link listPathCompletions} but excludes files, since cd only targets dirs.
+ *
+ * @param token   The path being typed after "/cd " (e.g. "", "src", "src/cl").
+ * @param baseCwd Directory to resolve relative paths against (the session cwd).
+ */
+export async function listDirCompletions(
+  token: string,
+  baseCwd: string = process.cwd(),
+): Promise<CompletionItem[]> {
+  return listCompletions(token, baseCwd, true);
+}
+
+async function listCompletions(
+  token: string,
+  baseCwd: string,
+  dirsOnly: boolean,
+): Promise<CompletionItem[]> {
   // Split the token into the directory to scan and the basename prefix to match.
   // "src/cl" -> dir "src", prefix "cl";  "src/" -> dir "src", prefix "";
   // "src"    -> dir ".",  prefix "src";  ""     -> dir ".",  prefix "".
@@ -32,7 +57,7 @@ export async function listPathCompletions(token: string): Promise<CompletionItem
   const dirPart = endsWithSlash ? token : token.includes("/") ? dirname(token) : ".";
   const prefix = endsWithSlash ? "" : token.includes("/") ? basename(token) : token;
 
-  const baseDir = resolve(process.cwd(), dirPart);
+  const baseDir = resolve(baseCwd, dirPart);
 
   let entries: import("node:fs").Dirent[];
   try {
@@ -48,6 +73,7 @@ export async function listPathCompletions(token: string): Promise<CompletionItem
 
   const matches = entries
     .filter((e) => {
+      if (dirsOnly && !e.isDirectory()) return false;
       if (!e.name.toLowerCase().startsWith(lowerPrefix)) return false;
       if (!showHidden && e.name.startsWith(".")) return false;
       return true;
@@ -61,7 +87,7 @@ export async function listPathCompletions(token: string): Promise<CompletionItem
     })
     .slice(0, MAX_RESULTS);
 
-  // Reconstruct the path portion the user is building, relative to cwd.
+  // Reconstruct the path portion the user is building, relative to baseCwd.
   // Use the original dirPart so we preserve what they typed ("./", "src/", etc).
   const prefixDir = endsWithSlash
     ? token

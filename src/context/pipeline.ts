@@ -11,15 +11,17 @@ import defaultBaseConfig from "./hooks/base-config.js";
 import defaultResolveAgent from "./hooks/resolve-agent.js";
 import defaultInjectMemory from "./hooks/inject-memory.js";
 import defaultInjectWiki from "./hooks/inject-wiki.js";
+import defaultInjectTime from "./hooks/inject-time.js";
 import defaultBuildOptions from "./hooks/build-options.js";
 
-const STEP_NAMES = ["baseConfig", "resolveAgent", "injectMemory", "injectWiki", "buildOptions"] as const;
+const STEP_NAMES = ["baseConfig", "resolveAgent", "injectMemory", "injectWiki", "injectTime", "buildOptions"] as const;
 
 const DEFAULT_HOOKS: Record<string, ContextHook> = {
   baseConfig: defaultBaseConfig,
   resolveAgent: defaultResolveAgent,
   injectMemory: defaultInjectMemory,
   injectWiki: defaultInjectWiki,
+  injectTime: defaultInjectTime,
   buildOptions: defaultBuildOptions,
 };
 
@@ -50,8 +52,9 @@ export async function runPipeline(params: {
   onServerMessage?: (message: ServerMessage) => void;
   modelOverride?: string;
   prompt?: string;
+  cwd?: string;
   workflowPhase?: "executing";
-  profile?: "co-copilot";
+  profile?: "co-copilot" | "cron";
 }): Promise<{ options: Options; sessionId: string }> {
   const pipelineConfig = await loadPipelineConfig();
 
@@ -62,12 +65,14 @@ export async function runPipeline(params: {
     onServerMessage: params.onServerMessage,
     modelOverride: params.modelOverride,
     prompt: params.prompt,
+    cwd: params.cwd,
     workflowPhase: params.workflowPhase,
     profile: params.profile,
     agentName: "",
     agentPrompt: "",
     publicMemory: "",
     wikiContext: "",
+    currentTime: "",
     sessionId: "",
     options: null,
   };

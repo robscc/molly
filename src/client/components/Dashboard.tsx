@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { Box, Text, useInput } from "ink";
 import { authFetch } from "../auth.js";
 import type { CoCopilotOverview } from "../../features/co-copilot/protocol.js";
+import type { CronOverview } from "../../features/cron/protocol.js";
 
 interface DashboardProps {
   sessionId: string;
@@ -116,6 +117,7 @@ interface DashboardData {
     timestamp: number | null;
   };
   coCopilot?: CoCopilotOverview | null;
+  cron?: CronOverview | null;
   timestamp: number;
 }
 
@@ -126,6 +128,7 @@ const TABS = [
   { id: "workflow", label: "Workflow", icon: "🧭" },
   { id: "mcp", label: "MCP", icon: "🔌" },
   { id: "cocopilot", label: "Co-Copilot", icon: "🤝" },
+  { id: "cron", label: "Cron Jobs", icon: "⏰" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -205,6 +208,7 @@ export function Dashboard({ sessionId, sessionAlias, currentModel, onClose }: Da
     if (input === "4") setActiveTab("workflow");
     if (input === "5") setActiveTab("mcp");
     if (input === "6") setActiveTab("cocopilot");
+    if (input === "7") setActiveTab("cron");
     if (input === "r") fetchData();
   });
 
@@ -278,6 +282,7 @@ export function Dashboard({ sessionId, sessionAlias, currentModel, onClose }: Da
         {data && activeTab === "workflow" && <WorkflowTab data={data} />}
         {data && activeTab === "mcp" && <McpTab data={data} />}
         {data && activeTab === "cocopilot" && <CoCopilotTab data={data} />}
+        {data && activeTab === "cron" && <CronTab data={data} />}
       </Box>
 
       {/* Footer */}
@@ -909,6 +914,125 @@ function CoCopilotTab({ data }: { data: DashboardData }) {
                   <Text color="gray" dimColor> [{e.status}]</Text>
                 </Box>
               ))}
+            </Box>
+          )}
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
+// ─── Tab 7: Cron Jobs ──────────────────────────────────────────────────────────
+
+const RUN_ICON: Record<string, string> = {
+  success: "✓",
+  error: "✗",
+  running: "…",
+};
+
+function CronTab({ data }: { data: DashboardData }) {
+  const cron = data.cron;
+  if (!cron) {
+    return (
+      <Box flexDirection="column">
+        <Box borderStyle="single" borderColor="gray" paddingX={1}>
+          <Box flexDirection="column">
+            <Text color="gray" bold>⏰ Cron Jobs</Text>
+            <Box marginTop={1}>
+              <Text dimColor>
+                暂无数据。用 /cron add 新建任务,或在 .molly/settings.json 开启 cron.enabled。
+              </Text>
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+    );
+  }
+
+  const s = cron.stats;
+  const rate = s.totalRuns ? Math.round((s.successRuns / s.totalRuns) * 100) : 0;
+  return (
+    <Box flexDirection="column">
+      {/* Overview */}
+      <Box borderStyle="single" borderColor="cyan" paddingX={1}>
+        <Box flexDirection="column" flexGrow={1}>
+          <Text color="cyan" bold>Cron 概览</Text>
+          <Box marginTop={1} flexDirection="column">
+            <Box>
+              <Text color="gray" dimColor>调度器:  </Text>
+              <Text color={cron.schedulerEnabled ? "green" : "gray"}>{cron.schedulerEnabled ? "开" : "关"}</Text>
+            </Box>
+            <Box>
+              <Text color="gray" dimColor>任务:    </Text>
+              <Text color="white">{s.totalJobs} (启用 {s.enabledJobs})</Text>
+            </Box>
+            <Box>
+              <Text color="gray" dimColor>运行:    </Text>
+              <Text color="white">{s.totalRuns} </Text>
+              <Text color="green">✓{s.successRuns}</Text>
+              <Text color="gray"> / </Text>
+              <Text color={s.errorRuns > 0 ? "red" : "gray"}>✗{s.errorRuns}</Text>
+              <Text color="gray" dimColor> · 成功率 {rate}%</Text>
+            </Box>
+            <Box>
+              <Text color="gray" dimColor>上次运行:</Text>
+              <Text color="gray"> {s.lastRunAt ? fmtTime(s.lastRunAt) : "从未"}</Text>
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+
+      {/* Jobs */}
+      <Box borderStyle="single" borderColor="blue" paddingX={1} marginTop={1}>
+        <Box flexDirection="column" flexGrow={1}>
+          <Text color="white" bold>任务 ({cron.jobs.length})</Text>
+          {cron.jobs.length === 0 ? (
+            <Box marginTop={1}><Text dimColor italic>暂无任务。用 /cron add 新建。</Text></Box>
+          ) : (
+            <Box flexDirection="column" marginTop={1}>
+              {cron.jobs.slice(0, 8).map((j) => (
+                <Box key={j.id} flexDirection="column">
+                  <Box>
+                    <Text color={j.enabled ? "green" : "gray"}>{j.enabled ? "●" : "○"} </Text>
+                    <Text color="gray" dimColor>{j.id.slice(0, 8)} </Text>
+                    <Text color="white">{j.name.slice(0, 48)}</Text>
+                    <Text color="gray" dimColor> [{j.contextMode === "persistent" ? "persist" : "fresh"}]</Text>
+                  </Box>
+                  <Text color="gray" dimColor>
+                    {"     "}{j.schedule} · next {j.nextRunAt ? new Date(j.nextRunAt).toLocaleString() : "—"} · last {RUN_ICON[j.lastStatus ?? ""] ?? "·"} {j.lastRunAt ? fmtTime(j.lastRunAt) : "—"}
+                  </Text>
+                </Box>
+              ))}
+            </Box>
+          )}
+        </Box>
+      </Box>
+
+      {/* Recent runs */}
+      <Box borderStyle="single" borderColor="gray" paddingX={1} marginTop={1}>
+        <Box flexDirection="column" flexGrow={1}>
+          <Text color="white" bold>最近执行 ({cron.recentRuns.length})</Text>
+          {cron.recentRuns.length === 0 ? (
+            <Box marginTop={1}><Text dimColor italic>暂无执行记录。</Text></Box>
+          ) : (
+            <Box flexDirection="column" marginTop={1}>
+              {cron.recentRuns.slice(0, 10).map((r) => {
+                const dur = r.durationMs != null ? `${(r.durationMs / 1000).toFixed(1)}s` : "—";
+                const tok = r.usage ? `${fmt(r.usage.inputTokens + r.usage.outputTokens)}` : "—";
+                return (
+                  <Box key={r.id}>
+                    <Text color={r.status === "success" ? "green" : r.status === "error" ? "red" : "yellow"}>
+                      {RUN_ICON[r.status] ?? "·"}{" "}
+                    </Text>
+                    <Text color="gray" dimColor>{fmtTime(r.startedAt)} </Text>
+                    <Text color="white">{r.jobName.slice(0, 28)} </Text>
+                    <Text color="gray" dimColor>· {dur} · {tok}tok</Text>
+                    {r.status === "error" && r.error ? (
+                      <Text color="red" dimColor> · {r.error.slice(0, 40)}</Text>
+                    ) : null}
+                  </Box>
+                );
+              })}
             </Box>
           )}
         </Box>

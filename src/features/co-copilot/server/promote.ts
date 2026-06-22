@@ -52,3 +52,20 @@ export async function dismissExperience(
   await update(config.dataDir, r.experience.id, { status: "dismissed" });
   return { ok: true };
 }
+
+/**
+ * Mark a todo experience as completed. Sets status=done (+done flag) so it drops
+ * out of `openTodos`. Only applies to kind="todo"; other kinds have no
+ * completion semantics and are rejected with `not-a-todo`.
+ */
+export async function completeTodo(
+  id: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  const config = loadConfig();
+  const r = await resolve(config.dataDir, id);
+  if (!r.ok) return { ok: false, reason: r.reason };
+  if (r.experience.kind !== "todo") return { ok: false, reason: "not-a-todo" };
+  if (r.experience.status === "done") return { ok: true };
+  await update(config.dataDir, r.experience.id, { status: "done", done: true });
+  return { ok: true };
+}

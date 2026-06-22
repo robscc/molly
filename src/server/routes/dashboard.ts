@@ -17,6 +17,7 @@ import { buildMcpView } from "./mcp.js";
 import { getWorkflowHistory, getWorkflowStats } from "../../features/workflow/server/history.js";
 import { workflowRegistry } from "../features/registry.js";
 import { buildOverview as buildCoCopilotOverview } from "../../features/co-copilot/server/overview.js";
+import { buildCronOverview } from "../../features/cron/server/overview.js";
 
 interface AppState {
   currentModel: string;
@@ -49,7 +50,7 @@ export function registerDashboardRoutes(app: Hono, state: AppState) {
       const model = c.req.query("model") || state.currentModel;
 
       // Gather all data in parallel
-      const [contextData, wikiData, retrievalStats, usageHistory, globalStats, coCopilot] =
+      const [contextData, wikiData, retrievalStats, usageHistory, globalStats, coCopilot, cron] =
         await Promise.all([
           // Context breakdown
           analyzeContext(sessionId, conversationId, model),
@@ -63,6 +64,8 @@ export function registerDashboardRoutes(app: Hono, state: AppState) {
           Promise.resolve(getGlobalUsageStats()),
           // Co-copilot overview (experiences, todos, scheduler)
           buildCoCopilotOverview().catch(() => null),
+          // Cron overview (jobs, recent runs, stats)
+          buildCronOverview().catch(() => null),
         ]);
 
       const current = workflowRegistry.get(sessionId);
@@ -86,6 +89,7 @@ export function registerDashboardRoutes(app: Hono, state: AppState) {
         workflow,
         mcp: buildMcpView(sessionId),
         coCopilot,
+        cron,
         timestamp: Date.now(),
       });
     } catch (err) {

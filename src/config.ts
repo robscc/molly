@@ -63,6 +63,12 @@ export type Config = {
   toolEnv?: Record<string, string>;
   /** User-defined MCP servers (stdio/http/sse), merged into the SDK mcpServers map. Independent from Claude's config. */
   mcpServers?: Record<string, UserMcpServerConfig>;
+  /** Built-in Playwright MCP (browser automation). Enabled by default; disable via playwright.enabled=false. */
+  playwright?: {
+    enabled: boolean;
+    /** false = headed (visible browser), true = headless. Defaults to false. */
+    headless: boolean;
+  };
   /** Co-Copilot mode: background analysis of the main session into structured experiences. */
   coCopilot?: {
     enabled: boolean;
@@ -77,6 +83,27 @@ export type Config = {
     skills?: string[];
     /** Co-copilot-only MCP servers (independent from the main session's set). */
     mcpServers?: Record<string, UserMcpServerConfig>;
+  };
+  /** Cron mode: scheduled headless agent runs in independent contexts. Jobs
+   *  themselves live in ${dataDir}/cron/jobs.json; this is the master switch. */
+  cron?: {
+    enabled: boolean;
+    /** Default IANA timezone for jobs that don't set their own. */
+    timezone?: string;
+  };
+  /** Computer Use: desktop/browser automation via screenshot + mouse/keyboard control. */
+  computerUse?: {
+    enabled: boolean;
+    /** "browser" = Playwright only (already built-in); "desktop" = native OS input; "both". Default "browser". */
+    mode: "browser" | "desktop" | "both";
+    /** Max screenshot width in pixels (downsized for token budget). Default 1280. */
+    maxWidth: number;
+    /** JPEG quality 0-100 for screenshot compression. Default 75. */
+    screenshotQuality: number;
+    /** When to pause and ask user to confirm an action. Default "dangerous". */
+    requireConfirmation: "always" | "dangerous" | "never";
+    /** Additional key-combo patterns to block (e.g. ["cmd+q", "ctrl+alt+delete"]). */
+    blocklist: string[];
   };
 };
 
@@ -125,6 +152,11 @@ type MollySettings = {
   toolEnv?: Record<string, string>;
   /** User-defined MCP servers (stdio/http/sse). Parsed + validated into Config.mcpServers. */
   mcpServers?: Record<string, UserMcpServerConfig>;
+  /** Built-in Playwright MCP toggle + mode. */
+  playwright?: {
+    enabled?: boolean;
+    headless?: boolean;
+  };
   /** Co-Copilot mode settings. */
   coCopilot?: {
     enabled?: boolean;
@@ -135,6 +167,19 @@ type MollySettings = {
     summarizeOnPromote?: boolean;
     skills?: string[];
     mcpServers?: Record<string, UserMcpServerConfig>;
+  };
+  cron?: {
+    enabled?: boolean;
+    timezone?: string;
+  };
+  /** Computer Use settings. */
+  computerUse?: {
+    enabled?: boolean;
+    mode?: "browser" | "desktop" | "both";
+    maxWidth?: number;
+    screenshotQuality?: number;
+    requireConfirmation?: "always" | "dangerous" | "never";
+    blocklist?: string[];
   };
 };
 
@@ -309,15 +354,9 @@ export function loadConfig(): Config {
     configDir: resolveConfigDir(),
     langfuse: settings.langfuse ? {
       enabled: settings.langfuse.enabled ?? false,
-      publicKey: settings.langfuse.publicKey !== undefined
-        ? settings.langfuse.publicKey
-        : process.env.LANGFUSE_PUBLIC_KEY,
-      secretKey: settings.langfuse.secretKey !== undefined
-        ? settings.langfuse.secretKey
-        : process.env.LANGFUSE_SECRET_KEY,
-      baseUrl: settings.langfuse.baseUrl !== undefined
-        ? settings.langfuse.baseUrl
-        : process.env.LANGFUSE_BASE_URL,
+      publicKey: settings.langfuse.publicKey,
+      secretKey: settings.langfuse.secretKey,
+      baseUrl: settings.langfuse.baseUrl,
     } : undefined,
     webSearch: {
       apiToken: settings.webSearch?.apiToken ?? process.env.WEBSEARCH_API_TOKEN,
@@ -332,6 +371,10 @@ export function loadConfig(): Config {
     } : undefined,
     toolEnv: settings.toolEnv,
     mcpServers: parseMcpServers(settings.mcpServers),
+    playwright: {
+      enabled: settings.playwright?.enabled ?? true,
+      headless: settings.playwright?.headless ?? false,
+    },
     coCopilot: settings.coCopilot ? {
       enabled: settings.coCopilot.enabled ?? false,
       intervalMs: settings.coCopilot.intervalMs ?? 1_800_000,
@@ -341,6 +384,18 @@ export function loadConfig(): Config {
       summarizeOnPromote: settings.coCopilot.summarizeOnPromote ?? true,
       skills: settings.coCopilot.skills,
       mcpServers: parseMcpServers(settings.coCopilot.mcpServers),
+    } : undefined,
+    cron: settings.cron ? {
+      enabled: settings.cron.enabled ?? false,
+      timezone: settings.cron.timezone,
+    } : undefined,
+    computerUse: settings.computerUse ? {
+      enabled: settings.computerUse.enabled ?? false,
+      mode: settings.computerUse.mode ?? "browser",
+      maxWidth: settings.computerUse.maxWidth ?? 1280,
+      screenshotQuality: settings.computerUse.screenshotQuality ?? 75,
+      requireConfirmation: settings.computerUse.requireConfirmation ?? "dangerous",
+      blocklist: settings.computerUse.blocklist ?? [],
     } : undefined,
   };
 }

@@ -32,14 +32,8 @@ export function buildMcpView(sessionId: string): McpView {
   const config = loadConfig();
   const map = new Map<string, McpServerView>();
 
-  // Built-in servers (mirror build-options.ts). dingtalk-docs + molly-tools
-  // are always present; WebSearch only when an API token is configured.
-  map.set("dingtalk-docs", {
-    name: "dingtalk-docs",
-    source: "builtin",
-    transport: "stdio",
-    target: "npx @anthropic-ai/dingtalk-docs-mcp",
-  });
+  // Built-in servers (mirror build-options.ts). molly-tools is always present;
+  // WebSearch only when an API token is configured.
   map.set("molly-tools", {
     name: "molly-tools",
     source: "builtin",
@@ -51,6 +45,14 @@ export function buildMcpView(sessionId: string): McpView {
       source: "builtin",
       transport: "http",
       target: "https://dashscope.aliyuncs.com/api/v1/mcps/WebSearch/mcp",
+    });
+  }
+  if (config.playwright?.enabled) {
+    map.set("playwright", {
+      name: "playwright",
+      source: "builtin",
+      transport: "stdio",
+      target: `npx -y @playwright/mcp@latest${config.playwright.headless ? " --headless" : ""}`,
     });
   }
 

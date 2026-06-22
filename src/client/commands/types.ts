@@ -32,6 +32,8 @@ export interface CommandState {
   availableModels: string[];
   toolMode: ToolDisplayMode;
   clientId: string;
+  /** Per-session working directory (from the server `cwd` message). */
+  cwd?: string;
   /** Whether the CLI is currently switched into the co-copilot session. */
   coCopilotMode?: boolean;
   /** Alias to return to when leaving the co-copilot session. */

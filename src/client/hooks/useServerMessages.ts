@@ -212,6 +212,11 @@ export function useServerMessages(
 
         case "stream_end":
           flushStreamBuffer();
+          // Clear the streaming flag so the just-finished group renders as final
+          // (no lingering "typing" label) before it is committed to <Static>.
+          if (currentAssistantId) {
+            dispatch({ type: "STOP_STREAM", id: currentAssistantId });
+          }
           currentAssistantId = null;
           dispatch({ type: "SET_PROCESSING", isProcessing: false });
           if (state.research.active) {
@@ -319,6 +324,12 @@ export function useServerMessages(
           dispatch({ type: "SET_MODEL", currentModel: message.currentModel });
           dispatch({ type: "SET_AVAILABLE_MODELS", availableModels: message.availableModels });
           dispatch({ type: "SET_DATA_DIR", dataDir: message.dataDir });
+          break;
+
+        case "cwd":
+          // Per-session working directory. Server routes this only to clients in
+          // the relevant session (on join and on /cd), so apply unconditionally.
+          dispatch({ type: "SET_CWD", cwd: message.cwd });
           break;
 
         case "kicked":

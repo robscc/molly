@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { loadConfig } from "../../config.js";
 import { analyzeContext } from "../../context/analyzer.js";
+import { sessionManager } from "../session-manager.js";
 import type { ServerConfig, ContextBreakdown } from "../../shared/protocol.js";
 
 interface AppState {
@@ -59,6 +60,7 @@ export function registerSystemRoutes(app: Hono, state: AppState) {
         sessionId,
         conversationId,
         model,
+        sessionManager.getCwd(sessionId),
       );
       return c.json(breakdown);
     } catch (err) {

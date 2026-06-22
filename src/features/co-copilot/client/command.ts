@@ -14,7 +14,8 @@ const meta: SlashCommand = {
     { name: "review", usage: "[id]", desc: "列出待审经验,或 review <id> 看完整内容" },
     { name: "promote", usage: "<id|all>", desc: "晋升经验进公共记忆" },
     { name: "dismiss", usage: "<id|all>", desc: "驳回一条或全部待审经验" },
-    { name: "status", desc: "查看副驾概览" },
+    { name: "done", usage: "<id|all>", desc: "标记待办为已完成(从待办列表移除)" },
+    { name: "status", desc: "查看副驾概览,含未完成待办列表" },
   ],
 };
 
@@ -73,6 +74,7 @@ function fmtDetail(e: ExpItem): string {
 function reasonText(reason: string | undefined): string {
   if (reason === "not-found") return "未找到经验";
   if (reason === "ambiguous") return "匹配到多条,请用更完整的 id";
+  if (reason === "not-a-todo") return "该经验不是待办,无法标记完成";
   return reason ?? "unknown";
 }
 
@@ -115,6 +117,27 @@ async function dismissOne(id: string, dispatch: Dispatch): Promise<void> {
     );
   } catch (e) {
     dispatch(sysMessage(`驳回失败: ${formatFetchError(e)}`));
+  }
+}
+
+async function completeOne(id: string, dispatch: Dispatch): Promise<void> {
+  try {
+    const d = (await (await postJson("/api/co-copilot/done", { id })).json()) as {
+      ok?: boolean;
+      reason?: string;
+      error?: string;
+    };
+    dispatch(
+      sysMessage(
+        d.error
+          ? `完成失败: ${d.error}`
+          : d.ok
+            ? `✅ 已完成待办 ${id.slice(0, 8)}`
+            : `完成失败: ${reasonText(d.reason)}`,
+      ),
+    );
+  } catch (e) {
+    dispatch(sysMessage(`完成失败: ${formatFetchError(e)}`));
   }
 }
 
@@ -258,6 +281,35 @@ export const coCopilotCommand: CommandModule = {
         return;
       }
 
+      case "done":
+      case "close":
+      case "complete": {
+        const id = args[1];
+        if (!id) {
+          dispatch(sysMessage("用法:/co-copilot done <id|all>"));
+          return;
+        }
+        if (id === "all") {
+          authFetch(`${API_BASE}/api/co-copilot/experiences?kind=todo`)
+            .then((r) => r.json())
+            .then(async (d: { experiences?: ExpItem[] }) => {
+              const items = (d.experiences ?? []).filter(
+                (e) => e.status !== "done" && e.status !== "dismissed",
+              );
+              if (!items.length) {
+                dispatch(sysMessage("没有未完成的待办。"));
+                return;
+              }
+              dispatch(sysMessage(`✓ 正在完成 ${items.length} 条待办…`));
+              for (const e of items) await completeOne(e.id, dispatch);
+            })
+            .catch((e) => dispatch(sysMessage(`读取失败: ${formatFetchError(e)}`)));
+          return;
+        }
+        void completeOne(id, dispatch);
+        return;
+      }
+
       case "status":
         authFetch(`${API_BASE}/api/co-copilot`)
           .then((r) => r.json())
@@ -266,7 +318,7 @@ export const coCopilotCommand: CommandModule = {
               error?: string;
               countsByKind?: Record<string, number>;
               pending?: number;
-              openTodos?: unknown[];
+              openTodos?: Array<{ id: string; title: string }>;
               lastAnalysisAt?: number | null;
               schedulerEnabled?: boolean;
               targetSession?: string | null;
@@ -276,24 +328,27 @@ export const coCopilotCommand: CommandModule = {
                 return;
               }
               const k = d.countsByKind ?? {};
-              dispatch(
-                sysMessage(
-                  [
-                    `🤝 Co-Copilot 概览`,
-                    `  经验: error=${k.error || 0} knowledge=${k.knowledge || 0} topic=${k.topic || 0} todo=${k.todo || 0}`,
-                    `  待审核: ${d.pending || 0}  待办未完成: ${(d.openTodos || []).length}`,
-                    `  上次分析: ${d.lastAnalysisAt ? new Date(d.lastAnalysisAt).toLocaleString() : "从未"}`,
-                    `  调度器: ${d.schedulerEnabled ? "开" : "关"}  主会话: ${d.targetSession ?? "无"}`,
-                  ].join("\n"),
-                ),
-              );
+              const todos = d.openTodos ?? [];
+              const lines = [
+                `🤝 Co-Copilot 概览`,
+                `  经验: error=${k.error || 0} knowledge=${k.knowledge || 0} topic=${k.topic || 0} todo=${k.todo || 0}`,
+                `  待审核: ${d.pending || 0}  待办未完成: ${todos.length}`,
+                `  上次分析: ${d.lastAnalysisAt ? new Date(d.lastAnalysisAt).toLocaleString() : "从未"}`,
+                `  调度器: ${d.schedulerEnabled ? "开" : "关"}  主会话: ${d.targetSession ?? "无"}`,
+              ];
+              if (todos.length) {
+                lines.push("", "未完成待办:");
+                for (const t of todos) lines.push(`  ${t.id.slice(0, 8)} — ${t.title}`);
+                lines.push("", "• /co-copilot done <id> 完成单条 · done all 全部完成");
+              }
+              dispatch(sysMessage(lines.join("\n")));
             },
           )
           .catch((e) => dispatch(sysMessage(`失败: ${formatFetchError(e)}`)));
         return;
 
       default:
-        dispatch(sysMessage(`未知子命令: ${sub}。可用: enter / exit / analyze / review / promote / dismiss / status`));
+        dispatch(sysMessage(`未知子命令: ${sub}。可用: enter / exit / analyze / review / promote / dismiss / done / status`));
     }
   },
 };

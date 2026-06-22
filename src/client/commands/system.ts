@@ -156,6 +156,13 @@ export function handleStopServer(ctx: CommandContext) {
     .catch((err) => dispatch(sysMessage(`Failed to stop server: ${err.message}`)));
 }
 
+/** /reconnect — reset reconnect counter and re-establish connection */
+export function handleReconnect(ctx: CommandContext) {
+  const { dispatch, wsClient } = ctx;
+  dispatch(sysMessage("Reconnecting to server..."));
+  wsClient.reconnect();
+}
+
 /** /exit */
 export function handleExit() {
   process.exit(0);

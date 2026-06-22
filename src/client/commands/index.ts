@@ -5,11 +5,12 @@ import { dispatchCommand } from "./registry.js";
 import {
   handleModel, handleSessions, handleMemory, handleContext,
   handleCompact, handleClear, handleHelp, handleToolMode,
-  handleStopServer, handleExit, handleDashboard,
+  handleStopServer, handleExit, handleDashboard, handleReconnect,
 } from "./system.js";
 import { handleSkill } from "./skill.js";
 import { handleWiki } from "./wiki.js";
 import { handleMcp } from "./mcp.js";
+import { handleCd } from "./cd.js";
 import { handlePaste, handleAttach } from "./image.js";
 
 /**
@@ -30,12 +31,14 @@ export function handleCommand(ctx: CommandContext): void {
   // 2. Legacy built-in commands.
   switch (command) {
     case "model":       return handleModel(ctx);
+    case "cd":          return handleCd(ctx);
     case "sessions":    return handleSessions(ctx);
     case "memory":      return handleMemory(ctx);
     case "context":     return handleContext(ctx);
     case "compact":     return handleCompact(ctx);
     case "clear":       return handleClear(ctx);
     case "dashboard":   return handleDashboard(ctx);
+    case "reconnect":   return handleReconnect(ctx);
     case "help":        return handleHelp(ctx);
     case "tool-mode":   return handleToolMode(ctx);
     case "stop-server": return handleStopServer(ctx);

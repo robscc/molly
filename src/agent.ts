@@ -62,14 +62,6 @@ export async function buildAgentOptions(params: BuildOptionsParams): Promise<Opt
   // Built-in MCP servers + user-defined servers from .molly/settings.json.
   // "molly-tools" is reserved (in-process instance) and cannot be overridden.
   const mcpServers: Record<string, McpServerConfig> = {
-    "dingtalk-docs": {
-      command: "npx",
-      args: ["-y", "@anthropic-ai/dingtalk-docs-mcp"],
-      env: {
-        DINGTALK_APP_KEY: config.dingtalkAppKey,
-        DINGTALK_APP_SECRET: config.dingtalkAppSecret,
-      },
-    },
     "molly-tools": mollyTools,
   };
   for (const [name, serverCfg] of Object.entries(config.mcpServers ?? {})) {

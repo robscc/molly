@@ -169,10 +169,10 @@ async function getSkillsTokens(): Promise<{ tokens: number; items: number; detai
   return { tokens: totalTokens, items: contents.size, details };
 }
 
-async function getHistoryTokens(sessionId: string): Promise<{ tokens: number; messages: number }> {
+async function getHistoryTokens(sessionId: string, cwd: string = process.cwd()): Promise<{ tokens: number; messages: number }> {
   // Read SDK transcript for comprehensive history (includes tool results)
   const sdkSessionsDir = join(process.env.HOME || "~", ".claude", "projects");
-  const sanitizedCwd = process.cwd().replace(/[^a-zA-Z0-9]/g, "-");
+  const sanitizedCwd = cwd.replace(/[^a-zA-Z0-9]/g, "-");
   const transcriptPath = join(sdkSessionsDir, sanitizedCwd, `${sessionId}.jsonl`);
 
   if (existsSync(transcriptPath)) {
@@ -309,6 +309,7 @@ export async function analyzeContext(
   sessionId: string,
   conversationId: string,
   modelOverride?: string,
+  cwd?: string,
 ): Promise<ContextBreakdown> {
   const config = loadConfig();
   const model = modelOverride || config.model;
@@ -327,7 +328,7 @@ export async function analyzeContext(
     getMemoryTokens(config),
     getWikiTokens(config),
     getSkillsTokens(),
-    sessionId ? getHistoryTokens(sessionId) : Promise.resolve({ tokens: 0, messages: 0 }),
+    sessionId ? getHistoryTokens(sessionId, cwd) : Promise.resolve({ tokens: 0, messages: 0 }),
     Promise.resolve(getMcpToolTokens(config)),
   ]);
 

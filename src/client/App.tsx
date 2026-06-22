@@ -1,5 +1,5 @@
 import React, { useReducer, useCallback, useMemo, useRef } from "react";
-import { Box, useInput } from "ink";
+import { Box, Static, useInput, useStdout } from "ink";
 import { join } from "node:path";
 import type { WebSocketClient, ConnectionStatus } from "./ws-client.js";
 import type { ResearchPhaseName } from "../shared/protocol.js";
@@ -14,6 +14,7 @@ import { PlanReview } from "../features/workflow/client/PlanReview.js";
 import { WorkflowProgress } from "../features/workflow/client/WorkflowProgress.js";
 import { registerWorkflowFeature } from "../features/workflow/index.js";
 import { registerCoCopilotFeature } from "../features/co-copilot/index.js";
+import { registerCronFeature } from "../features/cron/index.js";
 import { exitCoCopilot } from "../features/co-copilot/client/switch.js";
 import type { Message, ToolDisplayMode } from "./types.js";
 import type { UserQuestionRequest } from "../shared/protocol.js";
@@ -30,6 +31,7 @@ import { useServerMessages } from "./hooks/useServerMessages.js";
 // Register feature commands (idempotent) at module load.
 registerWorkflowFeature();
 registerCoCopilotFeature();
+registerCronFeature();
 
 interface SubtopicProgress {
   subtopic: string;
@@ -44,6 +46,13 @@ interface ResearchState {
   subtopics: SubtopicProgress[];
 }
 
+/** A render-ready group: a user bubble, a system line, or an assistant turn
+ *  (assistant text + its trailing tool calls). Produced by `groupedMessages`. */
+type GroupItem =
+  | { type: "user"; message: Message }
+  | { type: "assistant"; assistant?: Message; tools: Message[] }
+  | { type: "system"; message: Message };
+
 interface State {
   messages: Message[];
   /** Submitted inputs (messages AND slash commands) for ↑/↓ recall. Client-local, chronological. */
@@ -53,6 +62,8 @@ interface State {
   availableModels: string[];
   /** Runtime dataDir from the server (config_update); used for uploads path. */
   dataDir: string;
+  /** Per-session working directory from the server (cwd msg); base for path completion. */
+  cwd: string;
   sessionAlias: string;
   sessionId: string;
   clientId: string;
@@ -86,6 +97,7 @@ type Action =
   | { type: "SET_MODEL"; currentModel: string }
   | { type: "SET_AVAILABLE_MODELS"; availableModels: string[] }
   | { type: "SET_DATA_DIR"; dataDir: string }
+  | { type: "SET_CWD"; cwd: string }
   | { type: "SET_SESSION_INFO"; sessionAlias: string; sessionId: string; clientId: string; isSpectator: boolean }
   | { type: "SET_USAGE"; inputTokens: number; outputTokens: number; cacheCreationTokens: number; cacheReadTokens: number; partial?: boolean }
   | { type: "SET_TOOL_MODE"; toolMode: ToolDisplayMode }
@@ -157,6 +169,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, availableModels: action.availableModels };
     case "SET_DATA_DIR":
       return { ...state, dataDir: action.dataDir };
+    case "SET_CWD":
+      return { ...state, cwd: action.cwd };
     case "SET_SESSION_INFO":
       return {
         ...state,
@@ -240,6 +254,7 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
     currentModel: "",
     availableModels: [],
     dataDir: process.env.MOLLY_DATA_DIR || join(process.cwd(), "data"),
+    cwd: process.cwd(),
     sessionAlias: initialSessionAlias,
     sessionId: "",
     clientId: initialClientId,
@@ -430,6 +445,7 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
             clientId: state.clientId,
             coCopilotMode: state.coCopilotMode,
             previousSessionAlias: state.previousSessionAlias,
+            cwd: state.cwd,
           },
           handlePaste,
           addAttachment,
@@ -477,11 +493,7 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
 
   // Group messages: assistant + following tools into one bubble
   const groupedMessages = useMemo(() => {
-    const groups: Array<
-      | { type: "user"; message: Message }
-      | { type: "assistant"; assistant?: Message; tools: Message[] }
-      | { type: "system"; message: Message }
-    > = [];
+    const groups: GroupItem[] = [];
 
     for (let i = 0; i < state.messages.length; i++) {
       const msg = state.messages[i];
@@ -509,8 +521,65 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
   // captured on submit (see handleSubmit) and seeded from session_history on join.
   const inputHistory = state.inputHistory;
 
+  const { stdout } = useStdout();
+
+  // Renders a single group. `maxLines` caps the body height and is passed ONLY
+  // for the live (streaming) group so the managed region fits the terminal.
+  const renderGroup = (group: GroupItem, idx: number, maxLines?: number) => {
+    if (group.type === "user") {
+      return <UserBubble key={group.message.id} message={group.message} />;
+    }
+    if (group.type === "system") {
+      return <MessageDisplay key={group.message.id} message={group.message} cwd={state.cwd} />;
+    }
+    return (
+      <MessageGroup
+        key={group.assistant?.id || `tools-${group.tools[0]?.id || idx}`}
+        assistant={group.assistant}
+        tools={group.tools}
+        toolMode={state.toolMode}
+        cwd={state.cwd}
+        maxLines={maxLines}
+      />
+    );
+  };
+
+  // A turn in flight keeps its (still-mutating) last group in Ink's managed
+  // region; the moment the turn finishes (isProcessing=false) EVERY group is
+  // committed to <Static> — written once to native scrollback, never repainted.
+  // The previous code kept the last group in the managed region even after it
+  // completed, so a finished (possibly tall) response lingered there and every
+  // later repaint (a keystroke, pressing Enter, a spinner tick) re-emitted it;
+  // on terminals shorter than the response Ink can't clear the scrolled-off
+  // lines, flooding the "🤖 Molly" header into scrollback.
+  const finalizedGroups = useMemo(
+    () =>
+      state.isProcessing
+        ? groupedMessages.slice(0, Math.max(0, groupedMessages.length - 1))
+        : groupedMessages,
+    [groupedMessages, state.isProcessing],
+  );
+  const lastGroup =
+    state.isProcessing && groupedMessages.length > 0
+      ? groupedMessages[groupedMessages.length - 1]
+      : null;
+  // Cap the live group's body so the managed region (live group + spinner +
+  // status + input) stays within the terminal height while streaming — see
+  // MessageGroup.maxLines. Generous reserve so it only kicks in for responses
+  // taller than the window; the full text is shown once committed to <Static>.
+  const liveMaxLines = Math.max(4, (stdout?.rows || 24) - 11);
+
   return (
     <Box flexDirection="column" height="100%">
+      {/* Finalized history is committed to the terminal's native scrollback via
+          <Static> and is never re-rendered by Ink. This is what lets the user
+          scroll up freely — without it, every redraw (a stream delta, the
+          spinner tick, a token-count update) repaints the entire transcript and
+          yanks the viewport back to the top. Static stays mounted across the
+          dashboard toggle so toggling never re-dumps history. Only the last
+          (still-mutating) group and the live UI below remain in Ink's managed
+          region. */}
+      <Static items={finalizedGroups}>{renderGroup}</Static>
       {state.showDashboard ? (
         <Dashboard
           sessionId={state.sessionId}
@@ -521,22 +590,7 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
       ) : (
         <>
           <Box flexDirection="column" flexGrow={1}>
-            {groupedMessages.map((group, idx) => {
-              if (group.type === "user") {
-                return <UserBubble key={group.message.id} message={group.message} />;
-              }
-              if (group.type === "system") {
-                return <MessageDisplay key={group.message.id} message={group.message} />;
-              }
-              return (
-                <MessageGroup
-                  key={group.assistant?.id || `tools-${group.tools[0]?.id || idx}`}
-                  assistant={group.assistant}
-                  tools={group.tools}
-                  toolMode={state.toolMode}
-                />
-              );
-            })}
+            {lastGroup && renderGroup(lastGroup, groupedMessages.length - 1, liveMaxLines)}
             {state.research.active && (
               <ResearchProgress
                 phase={state.research.phase}
@@ -586,6 +640,7 @@ export function App({ wsClient, initialSessionAlias, initialClientId }: AppProps
             }
             initialHistory={inputHistory}
             availableModels={state.availableModels}
+            cwd={state.cwd}
             attachments={attachments}
             onClearAttachments={clearAttachments}
             onPaste={handlePaste}

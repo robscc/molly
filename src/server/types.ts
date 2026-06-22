@@ -16,6 +16,8 @@ export interface SessionLock {
 export interface SessionState {
   sessionId: string;
   conversationId: string;
+  /** Working directory the agent's tools run in for this session (per-session cwd). */
+  cwd: string;
   lock?: SessionLock;
   connectedClients: Set<string>;
   lastActivity: number;
@@ -35,4 +37,6 @@ export interface QueryExecutionContext {
   clientId: string;
   prompt: string;
   model?: string;
+  /** Working directory for the agent's tools (per-session). Defaults to process.cwd(). */
+  cwd?: string;
 }

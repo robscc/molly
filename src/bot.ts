@@ -167,7 +167,7 @@ async function handleRobotMessage(msg: DWClientDownStream) {
     conversationId: data.conversationId,
     agentName: "default",
     prompt: text,
-  });
+  }, config.langfuse);
 
   // ─── Process streaming response ────────────────────────────────────
 

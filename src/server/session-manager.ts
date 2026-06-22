@@ -25,6 +25,7 @@ class SessionManager {
       this.sessions.set(sessionId, {
         sessionId,
         conversationId,
+        cwd: process.cwd(),
         connectedClients: new Set(),
         lastActivity: Date.now(),
         messageCount: messageHistory.length,
@@ -178,6 +179,17 @@ class SessionManager {
 
   getSession(sessionId: string): SessionState | undefined {
     return this.sessions.get(sessionId);
+  }
+
+  /** Get the working directory for a session (falls back to the server's cwd). */
+  getCwd(sessionId: string): string {
+    return this.sessions.get(sessionId)?.cwd ?? process.cwd();
+  }
+
+  /** Set the working directory for a session. No-op if the session is unknown. */
+  setCwd(sessionId: string, cwd: string): void {
+    const session = this.sessions.get(sessionId);
+    if (session) session.cwd = cwd;
   }
 
   async listSessions(): Promise<SessionInfo[]> {
@@ -384,6 +396,7 @@ class SessionManager {
       this.sessions.set(sessionId, {
         sessionId,
         conversationId: alias,
+        cwd: process.cwd(),
         connectedClients: new Set(),
         lastActivity: Date.now(),
         messageCount: messageHistory.length,
@@ -436,6 +449,7 @@ class SessionManager {
     this.sessions.set(newSessionId, {
       sessionId: newSessionId,
       conversationId,
+      cwd: process.cwd(),
       connectedClients: new Set(),
       lastActivity: Date.now(),
       messageCount: 0,

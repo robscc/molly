@@ -26,7 +26,7 @@ class QueryExecutor {
     context: QueryExecutionContext,
     onMessage: MessageHandler
   ): Promise<void> {
-    const { sessionId, conversationId, clientId, prompt, model } = context;
+    const { sessionId, conversationId, clientId, prompt, model, cwd } = context;
 
     // Create abort controller for this query
     const abortController = new AbortController();
@@ -113,6 +113,7 @@ Search in both English and Chinese for comprehensive coverage.`;
         onServerMessage: onMessage,
         modelOverride: model,
         prompt: effectivePrompt,
+        cwd,
         ...(conversationId === CO_COPILOT_ALIAS ? { profile: "co-copilot" as const } : {}),
       });
 
@@ -136,7 +137,7 @@ Search in both English and Chinese for comprehensive coverage.`;
         conversationId,
         agentName: "default",
         prompt: effectivePrompt,
-      });
+      }, config.langfuse);
 
       let result = "";
 

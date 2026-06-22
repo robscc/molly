@@ -1,10 +1,13 @@
 import React, { memo } from "react";
 import { Box, Text } from "ink";
 import type { Message, ToolDisplayMode } from "../types.js";
+import { fileLink } from "../osc8.js";
 
 interface ToolDisplayProps {
   message: Message;
   mode: ToolDisplayMode;
+  /** Session working directory; relative paths resolve against this for links. */
+  cwd?: string;
 }
 
 function formatInput(input: Record<string, unknown> | undefined): string {
@@ -20,6 +23,16 @@ function str(val: unknown): string {
   return val == null ? "" : String(val);
 }
 
+/** Render a file path as a clickable OSC 8 link; never throw during render. */
+function link(path: string, cwd?: string): string {
+  if (!path) return path;
+  try {
+    return fileLink(path, cwd || ".");
+  } catch {
+    return path;
+  }
+}
+
 function getStatusIcon(toolOutput?: string, error?: string): string {
   if (error) return "❌";
   if (toolOutput?.startsWith("⏳")) return "⏳";
@@ -29,18 +42,18 @@ function getStatusIcon(toolOutput?: string, error?: string): string {
 
 // ─── Compact mode: one-line summary ───
 
-function CompactToolDisplay({ message }: { message: Message }) {
+function CompactToolDisplay({ message, cwd }: { message: Message; cwd?: string }) {
   const { toolName, toolInput, toolOutput, error } = message;
 
   let summary = "";
   if (toolName === "Bash" && toolInput?.command) {
     summary = `$ ${str(toolInput.command).split("\n")[0]}`;
   } else if (toolName === "Edit" && toolInput?.file_path) {
-    summary = `Edit ${str(toolInput.file_path)}`;
+    summary = `Edit ${link(str(toolInput.file_path), cwd)}`;
   } else if (toolName === "Write" && toolInput?.file_path) {
-    summary = `Write ${str(toolInput.file_path)}`;
+    summary = `Write ${link(str(toolInput.file_path), cwd)}`;
   } else if (toolName === "Read" && toolInput?.file_path) {
-    summary = `Read ${str(toolInput.file_path)}`;
+    summary = `Read ${link(str(toolInput.file_path), cwd)}`;
   } else if (toolName === "Grep" && toolInput?.pattern) {
     summary = `Grep "${str(toolInput.pattern)}"`;
   } else if (toolName === "Glob" && toolInput?.pattern) {
@@ -65,7 +78,7 @@ function CompactToolDisplay({ message }: { message: Message }) {
 
 // ─── Detail mode: expanded view (nested inside bubble) ───
 
-function DetailToolDisplay({ message }: { message: Message }) {
+function DetailToolDisplay({ message, cwd }: { message: Message; cwd?: string }) {
   const { toolName, toolInput, toolOutput, error } = message;
   const isRunning = toolOutput?.startsWith("⏳");
   const statusIcon = getStatusIcon(toolOutput, error);
@@ -92,7 +105,7 @@ function DetailToolDisplay({ message }: { message: Message }) {
 
       {toolName === "Edit" ? (
         <Box flexDirection="column" paddingLeft={2}>
-          {toolInput?.file_path ? <Text color="blue">📄 {str(toolInput.file_path)}</Text> : null}
+          {toolInput?.file_path ? <Text color="blue">📄 {link(str(toolInput.file_path), cwd)}</Text> : null}
           {toolInput?.old_string ? (
             <Text color="red">  - {str(toolInput.old_string).slice(0, 100)}{str(toolInput.old_string).length > 100 ? "..." : ""}</Text>
           ) : null}
@@ -104,7 +117,7 @@ function DetailToolDisplay({ message }: { message: Message }) {
 
       {toolName === "Write" && toolInput?.file_path ? (
         <Box flexDirection="column" paddingLeft={2}>
-          <Text color="blue">📄 {str(toolInput.file_path)}</Text>
+          <Text color="blue">📄 {link(str(toolInput.file_path), cwd)}</Text>
           {toolInput?.content ? (
             <Text color="gray" dimColor>  ({str(toolInput.content).split("\n").length} lines)</Text>
           ) : null}
@@ -113,7 +126,7 @@ function DetailToolDisplay({ message }: { message: Message }) {
 
       {toolName === "Read" ? (
         <Box flexDirection="column" paddingLeft={2}>
-          {toolInput?.file_path ? <Text color="blue">📄 {str(toolInput.file_path)}</Text> : null}
+          {toolInput?.file_path ? <Text color="blue">📄 {link(str(toolInput.file_path), cwd)}</Text> : null}
           {toolInput?.limit ? (
             <Text color="gray" dimColor>  lines {str(toolInput.offset || "0")}-{str(Number(toolInput.offset || 0) + Number(toolInput.limit))}</Text>
           ) : null}
@@ -123,7 +136,7 @@ function DetailToolDisplay({ message }: { message: Message }) {
       {(toolName === "Grep" || toolName === "Glob") ? (
         <Box flexDirection="column" paddingLeft={2}>
           {toolInput?.pattern ? <Text color="yellow">🔍 {str(toolInput.pattern)}</Text> : null}
-          {toolInput?.path ? <Text color="gray" dimColor>  in {str(toolInput.path)}</Text> : null}
+          {toolInput?.path ? <Text color="gray" dimColor>  in {link(str(toolInput.path), cwd)}</Text> : null}
         </Box>
       ) : null}
 
@@ -162,20 +175,21 @@ function DetailToolDisplay({ message }: { message: Message }) {
   );
 }
 
-function ToolDisplayInner({ message, mode }: ToolDisplayProps) {
+function ToolDisplayInner({ message, mode, cwd }: ToolDisplayProps) {
   if (mode === "compact") {
-    return <CompactToolDisplay message={message} />;
+    return <CompactToolDisplay message={message} cwd={cwd} />;
   }
-  return <DetailToolDisplay message={message} />;
+  return <DetailToolDisplay message={message} cwd={cwd} />;
 }
 
 /**
- * Only re-render when tool state actually changes (output, error, name, input, mode).
+ * Only re-render when tool state actually changes (output, error, name, input, mode, cwd).
  * Prevents sibling tool updates from causing unnecessary re-renders.
  */
 export const ToolDisplay = memo(ToolDisplayInner, (prev, next) => {
   return (
     prev.mode === next.mode &&
+    prev.cwd === next.cwd &&
     prev.message.id === next.message.id &&
     prev.message.toolName === next.message.toolName &&
     prev.message.toolOutput === next.message.toolOutput &&

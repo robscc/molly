@@ -85,16 +85,20 @@ export class WebSocketClient {
           return;
         }
 
-        console.log("Disconnected from Molly Server");
+        if (this.reconnectAttempts === 0) {
+          console.log("Disconnected from Molly Server");
+        }
         this.attemptReconnect();
       });
 
       this.ws.on("error", (err) => {
-        console.error("WebSocket error:", err);
         if (this.reconnectAttempts === 0) {
+          // First failure — surface full error before reconnect loop starts
           this.setStatus({ type: "failed", reason: err.message });
           reject(err);
         }
+        // During reconnect attempts, errors are expected (server may be down);
+        // status bar already shows "reconnecting (N/M)", so suppress noisy stack traces.
       });
     });
   }
@@ -176,6 +180,15 @@ export class WebSocketClient {
     });
   }
 
+  setCwd(sessionId: string, cwd: string) {
+    this.send({
+      type: "set_cwd",
+      sessionId,
+      clientId: this.clientId,
+      cwd,
+    });
+  }
+
   sendUserQuestionResponse(
     requestId: string,
     answers: Record<string, string>,
@@ -225,6 +238,14 @@ export class WebSocketClient {
         console.error("Handler error:", err);
       }
     }
+  }
+
+  /** Manually reconnect — resets attempt counter so all retries are available again. */
+  reconnect() {
+    this.ws?.close();
+    this.ws = null;
+    this.reconnectAttempts = 0;
+    this.connect().catch(() => {});
   }
 
   close() {

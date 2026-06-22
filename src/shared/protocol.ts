@@ -12,6 +12,7 @@ export type ClientMessage =
   | { type: "interrupt"; sessionId: string; clientId: string }
   | { type: "reset_session"; sessionId: string; clientId: string }
   | { type: "set_model"; model: string }
+  | { type: "set_cwd"; sessionId: string; clientId: string; cwd: string }
   | { type: "permission_response"; requestId: string; decision: "allow" | "deny" | "always" }
   | { type: "user_question_response"; requestId: string; answers: Record<string, string>; metadata?: Record<string, unknown> }
   // ── Workflow feature (flat for now; P2 moves behind an envelope) ──
@@ -85,6 +86,7 @@ export type ServerMessage =
   | { type: "welcome"; clientId: string; serverVersion: string }
   | { type: "joined"; sessionId: string; conversationId: string; isSpectator: boolean }
   | { type: "config_update"; currentModel: string; availableModels: string[]; dataDir: string }
+  | { type: "cwd"; sessionId: string; cwd: string }
   | { type: "session_history"; sessionId: string; messages: HistoryMessage[] }
   | { type: "research_phase"; sessionId: string; phase: ResearchPhase }
   | { type: "research_finding"; sessionId: string; finding: ResearchFinding }
@@ -94,7 +96,10 @@ export type ServerMessage =
   | { type: "workflow_step"; sessionId: string; workflowId: string; step: WorkflowStep }
   | { type: "workflow_step_output"; sessionId: string; workflowId: string; stepId: string; delta: string }
   | { type: "workflow_step_transcript"; sessionId: string; workflowId: string; stepId: string; messages: TranscriptEntry[] }
-  | { type: "workflow_done"; sessionId: string; workflowId: string; summary: string };
+  | { type: "workflow_done"; sessionId: string; workflowId: string; summary: string }
+  // ── Computer Use ──
+  | { type: "cu_screenshot"; sessionId: string; data: string; width: number; height: number; timestamp: number }
+  | { type: "cu_action"; sessionId: string; tool: string; params: Record<string, unknown> };
 
 export interface HistoryMessage {
   role: "user" | "assistant";

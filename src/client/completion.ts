@@ -15,7 +15,7 @@
 
 import type { SlashCommand } from "../shared/commands.js";
 
-export type CompletionKind = "command" | "subcommand" | "arg" | "mention";
+export type CompletionKind = "command" | "subcommand" | "arg" | "mention" | "path";
 
 export interface CompletionItem {
   /** The string inserted when chosen (without surrounding context). */
@@ -50,6 +50,11 @@ export interface CompletionData {
    * fills this via an async readdir effect; the engine just hands them back.
    */
   mentionMatches: CompletionItem[];
+  /**
+   * Precomputed DIRECTORY matches for the current "/cd" argument. Filled by the
+   * component via an async readdir effect (directories only); engine hands back.
+   */
+  pathMatches: CompletionItem[];
 }
 
 /** Subcommand value slots that should autocomplete from a live data source. */
@@ -172,6 +177,20 @@ export function computeCompletions(
 
   const command = data.commands.find((c) => c.cmd === cmdName);
   if (!command) return null;
+
+  // ── /cd <path>: directory completion (matches precomputed upstream) ──
+  // Reuses the @mention apply shape (keepOpen for dirs so the user can drill in).
+  if (cmdName === "/cd" && (parts.length > 1 || trailingSpace)) {
+    if (data.pathMatches.length === 0) return null;
+    return {
+      kind: "path",
+      items: data.pathMatches,
+      apply: (inp, item) => {
+        const next = replaceLastToken(inp, item.value);
+        return item.keepOpen ? next : next + " ";
+      },
+    };
+  }
 
   const subcommands = command.subcommands ?? [];
 

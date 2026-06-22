@@ -15,8 +15,16 @@ export type ContextState = {
   publicMemory: string;
   /** Wiki context injected from Obsidian vault */
   wikiContext?: string;
+  /** Current date/time string, refreshed on every query by the injectTime step */
+  currentTime?: string;
   /** User's current message for context-aware wiki search */
   prompt?: string;
+  /**
+   * Working directory the agent's tools run in (per-session). Threaded from the
+   * session's cwd; buildOptions sets options.cwd and uses it for transcript-path
+   * resume detection. Absent = falls back to process.cwd().
+   */
+  cwd?: string;
   /**
    * Workflow execution phase. When "executing", buildOptions grants the
    * workflow subagents. Absent = normal single-turn mode. (Planning is handled
@@ -25,9 +33,11 @@ export type ContextState = {
   workflowPhase?: "executing";
   /**
    * Agent profile. "co-copilot" swaps in the dedicated skill set + MCP subset
-   * (its own tools) for the independent co-copilot session. Absent = main session.
+   * (its own tools) for the independent co-copilot session. "cron" swaps in the
+   * cron hook scheme (no memory write-back, non-interactive AskUserQuestion) for
+   * scheduled headless runs. Absent = main session.
    */
-  profile?: "co-copilot";
+  profile?: "co-copilot" | "cron";
   sessionId: string;
   options: Options | null;
 };
@@ -40,6 +50,7 @@ export type PipelineConfig = {
     resolveAgent?: string | null;
     injectMemory?: string | null;
     injectWiki?: string | null;
+    injectTime?: string | null;
     buildOptions?: string | null;
   };
 };

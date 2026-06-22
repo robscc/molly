@@ -68,6 +68,7 @@ export const SKILL_SUBCOMMANDS: SubCommandDef[] = [
 
 export const SYSTEM_COMMANDS: SlashCommand[] = [
   { cmd: "/model", desc: "Switch model (e.g., /model qwen3.7-max)" },
+  { cmd: "/cd", desc: "Change agent working directory (e.g., /cd ../proj)" },
   { cmd: "/sessions", desc: "List available sessions" },
   { cmd: "/memory", desc: "View public memory" },
   { cmd: "/context", desc: "Show context usage breakdown" },
@@ -80,6 +81,7 @@ export const SYSTEM_COMMANDS: SlashCommand[] = [
   { cmd: "/attach", desc: "Attach a local image file", subcommands: [{ name: "<path>", desc: "Path to image file" }] },
   { cmd: "/clear", desc: "Clear screen" },
   { cmd: "/dashboard", desc: "Open admin dashboard (or press Ctrl+P)" },
+  { cmd: "/reconnect", desc: "Reconnect to server (use after connection failed)" },
   { cmd: "/help", desc: "Show help" },
   { cmd: "/stop-server", desc: "Stop server and exit" },
   { cmd: "/exit", desc: "Exit CLI (server keeps running)" },

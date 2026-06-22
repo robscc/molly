@@ -240,7 +240,7 @@ User-defined MCP servers are declared under `mcpServers` in `.molly/settings.jso
 
 **Loading & validation** (`src/config.ts` → `parseMcpServers`): an entry is valid if it has a non-empty `command` (stdio) or `type: "http"|"sse"` + non-empty `url` (remote). Invalid entries are warned about and skipped — they never crash startup. Result lands on `Config.mcpServers`.
 
-**Injection** (`src/context/hooks/build-options.ts`): user servers merge into the built-in map (`dingtalk-docs`, `molly-tools`, conditional `WebSearch`). A user entry may override a built-in by name; `molly-tools` is reserved (in-process instance) and cannot be overridden.
+**Injection** (`src/context/hooks/build-options.ts`): user servers merge into the built-in map (`molly-tools`, conditional `WebSearch`). A user entry may override a built-in by name; `molly-tools` is reserved (in-process instance) and cannot be overridden.
 
 **Visibility:**
 - `/mcp` — lists every server (built-in + user) with transport, live connection status, and per-server tool count.

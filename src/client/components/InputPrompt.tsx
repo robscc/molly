@@ -11,7 +11,7 @@ import {
   type CompletionItem,
   type CompletionResult,
 } from "../completion.js";
-import { listPathCompletions } from "../file-complete.js";
+import { listPathCompletions, listDirCompletions } from "../file-complete.js";
 import type { AttachedImage } from "../clipboard.js";
 import { formatFileSize, clipboardHasImage } from "../clipboard.js";
 
@@ -36,6 +36,8 @@ interface InputPromptProps {
   isProcessing?: boolean;
   /** Called when user presses Escape or Ctrl+C during processing to interrupt the query */
   onInterrupt?: () => void;
+  /** Per-session working directory; base for @ file and /cd directory completion. */
+  cwd?: string;
 }
 
 /** How often to poll clipboard for new images (ms). Only active on macOS. */
@@ -47,9 +49,10 @@ const KIND_LABEL: Record<CompletionResult["kind"], string> = {
   subcommand: "subcommands",
   arg: "values",
   mention: "files",
+  path: "directories",
 };
 
-export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHistory, extraCommands, availableModels, attachments, onClearAttachments, onPaste, isProcessing, onInterrupt }: InputPromptProps) {
+export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHistory, extraCommands, availableModels, attachments, onClearAttachments, onPaste, isProcessing, onInterrupt, cwd }: InputPromptProps) {
   const [value, setValue] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -64,9 +67,16 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
   // Tracks whether the cursor was in a skills-arg slot on the previous render,
   // so we re-fetch only on the false→true edge (once per entry).
   const inSkillArgCtx = useRef(false);
+  // Whether the user actively moved the completion selection (↑/↓) since the last
+  // keystroke. Enter only APPLIES a completion when true; otherwise Enter submits
+  // the input as typed (so "/cd path/" + Enter goes to that path instead of
+  // drilling into the highlighted child). Tab always applies regardless.
+  const menuNavigatedRef = useRef(false);
 
   // Async file-path matches for the current "@token".
   const [mentionMatches, setMentionMatches] = useState<CompletionItem[]>([]);
+  // Async directory matches for the current "/cd <path>" argument.
+  const [pathMatches, setPathMatches] = useState<CompletionItem[]>([]);
 
   const attachmentCount = attachments?.length ?? 0;
 
@@ -86,6 +96,7 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
     skills,
     sessions,
     mentionMatches,
+    pathMatches,
   });
   const hasCompletions = !isDisabled && !!completion && completion.items.length > 0;
   const itemCount = completion?.items.length ?? 0;
@@ -151,7 +162,7 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
     }
     let active = true;
     const timer = setTimeout(async () => {
-      const items = await listPathCompletions(token.slice(1));
+      const items = await listPathCompletions(token.slice(1), cwd);
       if (active) setMentionMatches(items);
     }, 80);
     return () => {
@@ -159,6 +170,27 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
       clearTimeout(timer);
     };
   }, [value]);
+
+  // ─── Async /cd directory lookup ───
+  // When typing "/cd <path>", list matching DIRECTORIES resolved against the
+  // session cwd so the argument autocompletes. Mirrors the @mention effect.
+  useEffect(() => {
+    if (!value.startsWith("/cd ")) {
+      if (pathMatches.length > 0) setPathMatches([]);
+      return;
+    }
+    const m = value.match(/(\S*)$/);
+    const token = m ? m[1] : "";
+    let active = true;
+    const timer = setTimeout(async () => {
+      const items = await listDirCompletions(token, cwd);
+      if (active) setPathMatches(items);
+    }, 80);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [value, cwd]);
 
   // ─── Clipboard polling ───
   // On macOS, periodically check if clipboard has an image.
@@ -203,6 +235,7 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
     const item = completion.items[selectedIndex] ?? completion.items[0];
     setValue(completion.apply(value, item));
     setSelectedIndex(0);
+    menuNavigatedRef.current = false;
   };
 
   // Only handle keyboard when NOT disabled
@@ -247,10 +280,12 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
     // Handle completion menu navigation
     if (hasCompletions && completion) {
       if (key.upArrow) {
+        menuNavigatedRef.current = true;
         setSelectedIndex((prev) =>
           prev > 0 ? prev - 1 : completion.items.length - 1
         );
       } else if (key.downArrow) {
+        menuNavigatedRef.current = true;
         setSelectedIndex((prev) =>
           prev < completion.items.length - 1 ? prev + 1 : 0
         );
@@ -265,6 +300,8 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
       setHistoryIndex(-1);
       setTempInput("");
       setMentionMatches([]);
+      setPathMatches([]);
+      menuNavigatedRef.current = false;
       if (onClearAttachments && attachments && attachments.length > 0) {
         onClearAttachments();
       }
@@ -283,15 +320,15 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
   const handleSubmit = (input: string) => {
     if (!input.trim() || isDisabled) return;
 
-    // If a completion is selected, Enter applies it instead of submitting —
-    // unless applying wouldn't change the input (already complete), in which
-    // case fall through to submit.
-    if (completion && completion.items.length > 0) {
+    // Enter applies a completion ONLY if the user navigated the menu (↑/↓);
+    // otherwise Enter submits the input as typed. Tab is the explicit "complete".
+    if (menuNavigatedRef.current && completion && completion.items.length > 0) {
       const item = completion.items[selectedIndex] ?? completion.items[0];
       const applied = completion.apply(input, item);
       if (applied.trimEnd() !== input.trimEnd()) {
         setValue(applied);
         setSelectedIndex(0);
+        menuNavigatedRef.current = false;
         return;
       }
     }
@@ -304,6 +341,8 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
     setValue("");
     setSelectedIndex(0);
     setMentionMatches([]);
+    setPathMatches([]);
+    menuNavigatedRef.current = false;
   };
 
   return (
@@ -329,7 +368,7 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
           ))}
           <Box marginTop={1}>
             <Text dimColor italic>
-              ↑↓ navigate, Tab complete, Enter {completion.kind === "mention" ? "insert" : "select"} ({KIND_LABEL[completion.kind]})
+              ↑↓ select · Tab complete · Enter submit ({KIND_LABEL[completion.kind]})
             </Text>
           </Box>
         </Box>
@@ -383,6 +422,7 @@ export function InputPrompt({ onSubmit, isDisabled, disabledReason, initialHisto
               onChange={(v) => {
                 setValue(v);
                 setSelectedIndex(0);
+                menuNavigatedRef.current = false;
               }}
               onSubmit={handleSubmit}
               placeholder={

@@ -1,37 +1,8 @@
 import React, { memo } from "react";
 import { Box, Text, Transform, useStdout } from "ink";
-import { marked } from "marked";
-import TerminalRenderer from "marked-terminal";
-import { highlight } from "cli-highlight";
 import type { Message, ToolDisplayMode } from "../types.js";
 import { ToolDisplay } from "./ToolDisplay.js";
-
-// Configure marked with terminal renderer and syntax highlighting
-marked.setOptions({
-  renderer: new TerminalRenderer({
-    code: (text: string, code: string) => {
-      const lang = text || "";
-      let highlighted: string;
-      try {
-        highlighted = lang ? highlight(code, { language: lang }) : highlight(code);
-      } catch {
-        highlighted = code;
-      }
-      return `\n${highlighted}\n`;
-    },
-    blockquote: (text: string) => `  ${text}`,
-    heading: (text: string, level: number) => {
-      const prefix = "#".repeat(level);
-      return `\n${prefix} ${text}`;
-    },
-    list: (body: string, ordered: boolean) => `\n${body.trim()}`,
-    listitem: (text: string) => `  • ${text}`,
-    paragraph: (text: string) => text,
-    strong: (text: string) => text,
-    em: (text: string) => text,
-    codespan: (text: string) => `\`${text}\``,
-  }),
-});
+import { renderMarkdown } from "../markdown.js";
 
 // ─── Filler line that grows with terminal width ───
 
@@ -53,9 +24,11 @@ function HRule({ color, char = "─", prefix = 0 }: { color: string; char?: stri
 interface MessageDisplayProps {
   message: Message;
   toolMode?: ToolDisplayMode;
+  /** Session cwd, threaded to ToolDisplay so relative paths link correctly. */
+  cwd?: string;
 }
 
-export const MessageDisplay = memo(function MessageDisplay({ message, toolMode = "compact" }: MessageDisplayProps) {
+export const MessageDisplay = memo(function MessageDisplay({ message, toolMode = "compact", cwd }: MessageDisplayProps) {
   if (message.role === "system") {
     return (
       <Box flexDirection="column" marginTop={1} marginBottom={1}>
@@ -73,7 +46,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, toolMode =
   }
 
   if (message.role === "tool") {
-    return <ToolDisplay message={message} mode={toolMode} />;
+    return <ToolDisplay message={message} mode={toolMode} cwd={cwd} />;
   }
 
   if (message.role === "user") {
@@ -81,7 +54,7 @@ export const MessageDisplay = memo(function MessageDisplay({ message, toolMode =
   }
 
   // Assistant
-  const renderedContent = message.content ? marked(message.content) : "";
+  const renderedContent = renderMarkdown(message.content, cwd);
   if (message.error) {
     return <Text color="red">{message.error}</Text>;
   }
@@ -98,6 +71,15 @@ interface MessageGroupProps {
   assistant?: Message;
   tools: Message[];
   toolMode: ToolDisplayMode;
+  /** Session cwd, threaded to ToolDisplay so relative paths link correctly. */
+  cwd?: string;
+  /**
+   * Cap the visible body to the last N lines. Set ONLY for the live (streaming)
+   * group so Ink's managed region never exceeds the terminal height — otherwise
+   * each repaint of a too-tall frame leaks the overflow (the "🤖 Molly" header)
+   * into scrollback. Finalized groups render in <Static> uncapped (written once).
+   */
+  maxLines?: number;
 }
 
 /**
@@ -110,6 +92,8 @@ interface MessageGroupProps {
  */
 function messageGroupAreEqual(prev: MessageGroupProps, next: MessageGroupProps): boolean {
   if (prev.toolMode !== next.toolMode) return false;
+  if (prev.cwd !== next.cwd) return false;
+  if (prev.maxLines !== next.maxLines) return false;
 
   // Compare assistant
   const pa = prev.assistant;
@@ -130,9 +114,20 @@ function messageGroupAreEqual(prev: MessageGroupProps, next: MessageGroupProps):
   return true;
 }
 
-export const MessageGroup = memo(function MessageGroup({ assistant, tools, toolMode }: MessageGroupProps) {
+export const MessageGroup = memo(function MessageGroup({ assistant, tools, toolMode, cwd, maxLines }: MessageGroupProps) {
   const hasText = assistant?.content;
-  const renderedContent = hasText ? marked(assistant!.content) : "";
+  const fullContent = hasText ? renderMarkdown(assistant!.content, cwd) : "";
+  // Cap the live group's body so the managed region fits the terminal (see
+  // maxLines doc). Keep the tail — that's where new streamed text lands.
+  let renderedContent = fullContent;
+  let scrolledLines = 0;
+  if (maxLines && maxLines > 0 && fullContent) {
+    const lines = fullContent.split("\n");
+    if (lines.length > maxLines) {
+      scrolledLines = lines.length - maxLines;
+      renderedContent = lines.slice(scrolledLines).join("\n");
+    }
+  }
 
   return (
     <Box flexDirection="column" marginBottom={1}>
@@ -170,6 +165,11 @@ export const MessageGroup = memo(function MessageGroup({ assistant, tools, toolM
               │{" "}
             </Text>
             <Box flexDirection="column" flexGrow={1}>
+              {scrolledLines > 0 && (
+                <Text color="green" dimColor italic>
+                  ⋮ {scrolledLines} 行已上滚(完成后完整显示)
+                </Text>
+              )}
               <Transform transform={(text) => text}>
                 <Text>{renderedContent}</Text>
               </Transform>
@@ -187,7 +187,7 @@ export const MessageGroup = memo(function MessageGroup({ assistant, tools, toolM
                 <Text color="green" dimColor>
                   {connector}{" "}
                 </Text>
-                <ToolDisplay message={tool} mode={toolMode} />
+                <ToolDisplay message={tool} mode={toolMode} cwd={cwd} />
               </Box>
             </Box>
           );

@@ -3,7 +3,7 @@ import { loadConfig } from "../../config.js";
 import { analyzeMainSession } from "../../features/co-copilot/server/analyzer.js";
 import { buildOverview } from "../../features/co-copilot/server/overview.js";
 import { list } from "../../features/co-copilot/server/experience-store.js";
-import { promoteExperience, dismissExperience } from "../../features/co-copilot/server/promote.js";
+import { promoteExperience, dismissExperience, completeTodo } from "../../features/co-copilot/server/promote.js";
 import type { ExperienceKind, ExperienceStatus } from "../../features/co-copilot/protocol.js";
 
 export function registerCoCopilotRoutes(app: Hono) {
@@ -59,6 +59,17 @@ export function registerCoCopilotRoutes(app: Hono) {
       const { id } = await c.req.json<{ id?: string }>();
       if (!id) return c.json({ error: "missing id" }, 400);
       return c.json(await dismissExperience(id));
+    } catch (err) {
+      return c.json({ error: String(err) }, 500);
+    }
+  });
+
+  // Mark a todo as completed (status=done → drops out of openTodos).
+  app.post("/api/co-copilot/done", async (c) => {
+    try {
+      const { id } = await c.req.json<{ id?: string }>();
+      if (!id) return c.json({ error: "missing id" }, 400);
+      return c.json(await completeTodo(id));
     } catch (err) {
       return c.json({ error: String(err) }, 500);
     }

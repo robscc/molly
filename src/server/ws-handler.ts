@@ -1,5 +1,8 @@
 import { WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
+import { resolve, join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { sessionManager } from "./session-manager.js";
 import { queryExecutor } from "./query-executor.js";
 import { respondToQuestion } from "./ask-user-manager.js";
@@ -184,6 +187,13 @@ async function handleMessage(
         availableModels: state.availableModels,
         dataDir: state.dataDir,
       });
+
+      // Send this session's current working directory (per-session cwd).
+      sendToClient(connection, {
+        type: "cwd",
+        sessionId: actualSessionId,
+        cwd: sessionManager.getCwd(actualSessionId),
+      });
       break;
     }
 
@@ -272,6 +282,7 @@ async function handleMessage(
             clientId,
             prompt: content,
             model: model || state.currentModel,
+            cwd: sessionManager.getCwd(sessionId),
           },
           broadcastMessage
         );
@@ -349,6 +360,32 @@ async function handleMessage(
           dataDir: state.dataDir,
         });
       }
+      break;
+    }
+
+    case "set_cwd": {
+      const sessionId = connection.sessionId;
+      if (!sessionId) {
+        sendToClient(connection, { type: "error", message: "Not joined to a session" });
+        return;
+      }
+      // Expand a leading "~" to the home dir, then resolve relative to the
+      // session's CURRENT cwd so "/cd ../foo" works from wherever it is.
+      const raw = message.cwd.trim();
+      const expanded = raw === "~" || raw.startsWith("~/")
+        ? join(homedir(), raw.slice(1))
+        : raw;
+      const resolved = resolve(sessionManager.getCwd(sessionId), expanded);
+      if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
+        sendToClient(connection, {
+          type: "error",
+          message: `Not a directory: ${resolved}`,
+        });
+        return;
+      }
+      sessionManager.setCwd(sessionId, resolved);
+      // cwd is per-session: notify only the clients in this session.
+      broadcastToSession(sessionId, { type: "cwd", sessionId, cwd: resolved });
       break;
     }
 

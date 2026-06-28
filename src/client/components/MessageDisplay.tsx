@@ -8,14 +8,17 @@ import { renderMarkdown } from "../markdown.js";
 
 function HRule({ color, char = "─", prefix = 0 }: { color: string; char?: string; prefix?: number }) {
   const { stdout } = useStdout();
-  const cols = stdout?.columns || 80;
+  // -1 ensures we never reach the terminal edge and trigger line wrap. The
+  // truncate-end wrap is a backstop: even if `prefix` under-counts the label
+  // width, Ink truncates rather than letting the row wrap to a 2nd physical
+  // line (which would ghost on terminal shrink, since Ink's eraseLines only
+  // clears the logical line count).
+  const cols = stdout?.columns ?? 80;
   const len = Math.max(1, cols - prefix - 1);
   return (
-    <Box flexGrow={1}>
-      <Text color={color} dimColor>
-        {char.repeat(len)}
-      </Text>
-    </Box>
+    <Text color={color} dimColor wrap="truncate-end">
+      {char.repeat(len)}
+    </Text>
   );
 }
 
@@ -145,7 +148,7 @@ export const MessageGroup = memo(function MessageGroup({ assistant, tools, toolM
         <Text color="green" dimColor>
           {" "}
         </Text>
-        <HRule color="green" prefix={assistant?.isStreaming ? 18 : 10} />
+        {maxLines === undefined && <HRule color="green" prefix={assistant?.isStreaming ? 18 : 10} />}
       </Box>
 
       {/* Body */}
